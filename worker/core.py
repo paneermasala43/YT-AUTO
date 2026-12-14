@@ -43,7 +43,7 @@ def api(method,url,**kw):
     return r
 
 class DB:
-    def __init__(self): self.base=env('SUPABASE_URL').rstrip('/')+'/rest/v1/'; k=env('SUPABASE_SERVICE_ROLE_KEY'); self.h={'apikey':k,'Authorization':'Bearer '+k,'Content-Type':'application/json'}
+    def __init__(self): self.base=env('SUPABASE_URL').rstrip('/')+'/rest/v1/'; k=env('SUPABASE_SERVICE_ROLE_KEY'); self.h={'apikey':k,'Content-Type':'application/json',**({'Authorization':'Bearer '+k} if k.startswith('eyJ') else {})}
     def req(self,method,path,params=None,data=None,prefer='return=representation'):
         r=api(method,self.base+path,headers={**self.h,'Prefer':prefer},params=params,json=data); return r.json() if r.content else []
     def all(self,table,params=None):

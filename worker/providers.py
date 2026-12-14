@@ -68,7 +68,7 @@ def source_file(s,path):
     if s.get('object_path'):
         p=s['object_path'];
         if p.startswith('/') or '..' in p.split('/'): raise ValueError('Invalid object path')
-        key=env('SUPABASE_SERVICE_ROLE_KEY'); download(env('SUPABASE_URL').rstrip('/')+'/storage/v1/object/authenticated/originals/'+quote(p,safe='/'),path,{'Authorization':'Bearer '+key,'apikey':key}); return
+        key=env('SUPABASE_SERVICE_ROLE_KEY'); download(env('SUPABASE_URL').rstrip('/')+'/storage/v1/object/authenticated/originals/'+quote(p,safe='/'),path,{'apikey':key,**({'Authorization':'Bearer '+key} if key.startswith('eyJ') else {})}); return
     if s['platform']=='instagram' and s.get('media_id'):
         url=graph(s['media_id'],fields='media_url')['media_url']; host=urlparse(url).hostname or ''
         if urlparse(url).scheme!='https' or not any(host.endswith('.'+d) for d in ('cdninstagram.com','fbcdn.net')): raise ValueError('Unrecognized Instagram CDN')

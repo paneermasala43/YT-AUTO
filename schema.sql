@@ -23,3 +23,7 @@ begin
 end;$$;
 revoke all on function public.claim_job(int,int,text,text) from public, anon, authenticated;
 grant execute on function public.claim_job(int,int,text,text) to service_role;
+-- Newer Supabase projects do not auto-grant new tables to service_role.
+grant usage on schema public to service_role;
+grant select, insert, update, delete on public.settings, public.sources, public.jobs, public.credentials to service_role;
+grant usage, select on all sequences in schema public to service_role;
