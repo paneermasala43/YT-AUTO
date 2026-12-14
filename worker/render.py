@@ -6,7 +6,9 @@ W,H=1080,1920
 
 def run(*args): subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y',*map(str,args)],check=True,timeout=480)
 def probe(p): return json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-show_format','-of','json',str(p)],timeout=30))
-def extract(src,mp3): run('-i',src,'-vn','-t','177','-ac','1','-ar','16000','-b:a','48k',mp3)
+# Audio engine (FFmpeg only, no extra deps): denoise, trim long silences, EQ, compress, loudness-normalise to -14 LUFS.
+AUDIO_CHAIN='highpass=f=70,afftdn=nf=-25,silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=-1:stop_duration=0.7:stop_threshold=-45dB,acompressor=threshold=-18dB:ratio=3:attack=10:release=200,loudnorm=I=-14:TP=-1.5:LRA=11'
+def extract(src,mp3): run('-i',src,'-vn','-t','177','-af',AUDIO_CHAIN,'-ac','1','-ar','44100','-b:a','128k',mp3)
 def transcribe(p):
     if not os.getenv('GROQ_API_KEY'): return transcribe_gemini(p)
     with open(p,'rb') as f: return api('POST','https://api.groq.com/openai/v1/audio/transcriptions',headers={'Authorization':'Bearer '+env('GROQ_API_KEY')},files={'file':('audio.mp3',f,'audio/mpeg')},data={'model':os.getenv('GROQ_MODEL','whisper-large-v3-turbo'),'response_format':'verbose_json'},timeout=120).json()

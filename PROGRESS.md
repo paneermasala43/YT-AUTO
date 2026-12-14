@@ -1,0 +1,26 @@
+# PROGRESS (resume here)
+
+## Live
+- Dashboard + API: Modal web app `https://paneermasala8822--shorts-autopilot-web.us-east.modal.run` (unlock = WORKER_KEY, first word only of that line in owner's keys file).
+- Renderer: GitHub Actions hourly (`.github/workflows/autopilot.yml`), only installs FFmpeg when a job is due.
+- DB: Supabase (settings/sources/jobs/credentials). YouTube connected: **UNSEEN SACH** (UC22Fc2UFh05yXnuHaHpATsA). Autopilot **paused**. made_for_kids=false, synthetic=false.
+- Google OAuth app `shorts-autopilot-517717` (kumar.rohan192007) in Production. GitHub secrets: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, TOKEN_ENCRYPTION_KEY, GEMINI_API_KEY, GOOGLE_CLIENT_ID/SECRET, YOUTUBE_API_KEY.
+
+## Done
+- Media Tray (`worker/tray.py`, tab 1 UI): Backblaze B2 10 GB, browser→cloud direct upload, rights checkbox, usage bar, delete, auto-delete after upload. Mock-tested only.
+- Audio engine (`render.AUDIO_CHAIN`): FFmpeg denoise, silence trim, compressor, loudnorm -14 LUFS. Tested locally.
+- Review/approval mode, Gemini transcription + director, procedural visuals.
+
+## Blocked on owner
+- Backblaze account → private bucket → app key with "All buckets" Read+Write (needed to set CORS).
+  Then: Modal secret `shorts-b2` (B2_KEY_ID, B2_APP_KEY, B2_BUCKET) via popup + same 3 as GitHub secrets. Currently `shorts-b2` holds placeholder B2_PENDING=1.
+
+## Next (in order)
+1. After B2 keys: upload 1 owned file in tray → Build calendar → `run_day` → watch Actions run → verify private video on UNSEEN SACH (review mode ON).
+2. Original-script mode for metadata-only sources: Gemini script → Kokoro TTS (`kokoro-onnx`, int8 model, voices hf_alpha/hm_omega for Hindi) → existing `render()`; save voiceover to tray `generated/`.
+3. Background music: tray `music/` file mixed with sidechaincompress ducking.
+4. Multi-channel profiles (channels table; creds key `youtube:<channel>`), global emergency pause, events log, cost panel, 300-item calendar cap.
+5. Instagram: own account (Graph API) or Business Discovery metadata — needs Meta app + token.
+
+## Won't do
+- Downloading/ripping media from third-party pages/channels without permission.
