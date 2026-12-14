@@ -38,7 +38,12 @@ def calendar(sources, jobs, start, settings):
     return result
 
 def api(method,url,**kw):
-    kw.setdefault('timeout',45); r=requests.request(method,url,**kw)
+    kw.setdefault('timeout',45); import time
+    for wait in (4,12,30,0):
+        r=requests.request(method,url,**kw)
+        # Retry transient provider overloads (idempotent reads and AI generation only; never media uploads).
+        if r.status_code not in (429,500,502,503,504) or not wait or 'generativelanguage' not in url and method!='GET': break
+        time.sleep(wait)
     if not r.ok: raise RuntimeError(f'Provider HTTP {r.status_code} ({url.split("/")[2]})')
     return r
 
