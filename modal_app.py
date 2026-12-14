@@ -7,7 +7,8 @@ image=(modal.Image.debian_slim(python_version='3.12')
        .add_local_dir('public','/root/public')
        .add_local_python_source('worker'))
 secret=modal.Secret.from_name('shorts-config')
-@app.function(image=image,secrets=[secret],cpu=0.25,memory=512,timeout=120,max_containers=1)
+google=modal.Secret.from_name('shorts-google')
+@app.function(image=image,secrets=[secret,google],cpu=0.25,memory=512,timeout=120,max_containers=1)
 @modal.asgi_app()
 def web():
     from worker.service import make_api
