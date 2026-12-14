@@ -33,7 +33,7 @@ def youtube_import(url):
     return out
 
 def graph(path,**params):
-    root='https://graph.facebook.com/'+os.getenv('META_GRAPH_VERSION','v27.0')+'/'
+    root='https://graph.facebook.com/'+os.getenv('META_GRAPH_VERSION','v26.0')+'/'
     return api('GET',root+path,params={**params,'access_token':env('META_ACCESS_TOKEN')}).json()
 def instagram_import(url):
     u=urlparse(url); p=u.path.strip('/').split('/');
@@ -85,7 +85,7 @@ def oauth_start(db,provider):
     if provider=='youtube':
         params.update(client_id=env('GOOGLE_CLIENT_ID'),scope='https://www.googleapis.com/auth/youtube',access_type='offline',prompt='consent'); root='https://accounts.google.com/o/oauth2/v2/auth'
     else:
-        params.update(client_id=env('CANVA_CLIENT_ID'),scope='asset:write asset:read design:content:write design:content:read brandtemplate:content:read brandtemplate:meta:read'); root='https://www.canva.com/api/oauth/authorize'
+        params.update(client_id=env('CANVA_CLIENT_ID'),scope='asset:write asset:read design:content:write design:content:read brandtemplate:content:read brandtemplate:meta:read',code_challenge_method='s256'); root='https://www.canva.com/api/oauth/authorize'
     return root+'?'+urlencode(params)
 
 def token_request(provider,data):
