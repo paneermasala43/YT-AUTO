@@ -10,12 +10,28 @@ PREFIX = 'tray/'
 EXT = ('.mp3', '.m4a', '.wav', '.aac', '.ogg', '.mp4', '.mov', '.webm')
 _auth = {}
 
-def enabled(): return bool(os.getenv('B2_KEY_ID') and os.getenv('B2_APP_KEY') and os.getenv('B2_BUCKET'))
+def _env_creds():
+    v = [os.getenv(k, '').strip() for k in ('B2_KEY_ID', 'B2_APP_KEY', 'B2_BUCKET')]
+    return dict(zip(('id', 'key', 'bucket'), v)) if all(v) else None
+def creds():
+    # Encrypted copy in Supabase (written by the dashboard host) wins, so runners need no separate B2 secret.
+    try:
+        from .core import DB
+        c = DB().creds('b2')
+        if c: return c
+    except Exception: pass
+    return _env_creds()
+def sync_creds(db):
+    c = _env_creds()
+    if c and db.creds('b2') != c: db.save_creds('b2', c)
+def enabled(): return bool(creds())
 
 def auth():
     if _auth.get('exp', 0) > time.time(): return _auth
-    r = api('GET', 'https://api.backblazeb2.com/b2api/v3/b2_authorize_account', auth=(env('B2_KEY_ID'), env('B2_APP_KEY'))).json()
-    s = r['apiInfo']['storageApi']; name = env('B2_BUCKET')
+    c = creds()
+    if not c: raise ValueError('Media Tray not configured (B2 keys missing)')
+    r = api('GET', 'https://api.backblazeb2.com/b2api/v3/b2_authorize_account', auth=(c['id'], c['key'])).json()
+    s = r['apiInfo']['storageApi']; name = c['bucket']
     bid = next((b.get('id') for b in (s.get('allowed') or {}).get('buckets') or [] if b and b.get('name') == name), None)
     if not bid:
         rows = b2('b2_list_buckets', {'accountId': r['accountId'], 'bucketName': name}, r['authorizationToken'], s['apiUrl'])['buckets']

@@ -166,6 +166,7 @@ def dispatch(body,spawn):
         if j['status']!='review': raise ValueError('Only videos waiting for approval')
         db.update(j['id'],status='processing',history=(j.get('history') or [])+[{'approved':iso(now())}],error=None); return {'ok':True,'message':'Approved; it will be scheduled on the next run.'}
     if op=='tray':
+        tray.sync_creds(db)
         if not tray.enabled(): return {'configured':False,'files':[],'used':0,'limit':tray.LIMIT}
         f=tray.files(); return {'configured':True,'files':f,'used':sum(x['size'] for x in f),'limit':tray.LIMIT}
     if op=='tray_slots':
