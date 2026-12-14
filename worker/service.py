@@ -1,7 +1,7 @@
 import os, datetime as dt, tempfile, secrets, logging, re
 from pathlib import Path
 from .core import DB, now, iso, parse, env, calendar, validate_settings
-from .providers import youtube_import, instagram_import, source_file, oauth_start, oauth_finish, canva_export, youtube_upload, check_youtube, access, YT
+from .providers import youtube_import, instagram_import, ig_discovery, fetch_media, graph, source_file, oauth_start, oauth_finish, canva_export, youtube_upload, check_youtube, access, YT
 from .render import extract,transcribe,director,render,check
 from .core import api
 from . import tray
@@ -22,9 +22,54 @@ def tick(force_day=None):
     if not settings.get('enabled'): return {'status':'paused'}
     return claim_and_render(db,settings,force_day)
 
+def _pin_key(platform,handle): return platform+':'+handle.lower()
+def import_to_tray(db,src_url,title,rights,media_url=None):
+    """Download an authorized media file to the cloud tray and register it as a ready source."""
+    with tempfile.TemporaryDirectory() as td:
+        p=Path(td)/'m'; ct=fetch_media(media_url or src_url,p) if not media_url else (download_ig(media_url,p))
+        ext='.mp4' if 'video' in (ct or 'video') else '.mp3'; name=tray.safe_name((title or 'media')[:50]+ext); tray.upload_file(str(p),name)
+    sid=tray.source_id(name); db.req('POST','sources',data=[{'id':sid,'platform':'tray','title':(title or name)[:200],'url':src_url,'object_path':'b2:'+name,'rights':bool(rights),'published_at':iso(now())}],prefer='resolution=ignore-duplicates,return=minimal'); return sid
+def download_ig(url,p):
+    from .providers import download
+    download(url,p); return 'video/mp4'
+def discover_pins(db,settings,force=False):
+    """Check pinned profiles/channels; authorized IG media -> tray; others kept as metadata sources."""
+    pins=settings.get('pins') or []; changed=False; new=0
+    for pin in pins:
+        last=pin.get('checked')
+        if not force and last and parse(last)>now()-dt.timedelta(hours=6): continue
+        if pin['platform']=='youtube' and not os.getenv('YOUTUBE_API_KEY'): continue  # checked by the hourly cloud runner
+        try:
+            authorized=pin.get('auth')=='authorized'; rows=[]
+            if pin['platform']=='youtube': rows=youtube_import(pin['url'])
+            elif not os.getenv('META_ACCESS_TOKEN') or not os.getenv('META_IG_USER_ID'): raise ValueError('Instagram needs Meta API token (META_ACCESS_TOKEN, META_IG_USER_ID); pin kept')
+            elif authorized: rows=instagram_import('https://www.instagram.com/'+pin['handle']+'/')
+            else: rows=ig_discovery(pin['handle'])
+            known={s['id'] for s in db.all('sources',{'select':'id'})}; fresh=[r for r in rows if r['id'] not in known and ('ig:'+r['id'] not in known)]
+            for r in fresh:
+                r['rights']=False
+                if authorized and r['platform']=='instagram' and r.get('media_id') and tray.enabled():
+                    try:
+                        url=graph(r['media_id'],fields='media_url')['media_url']; sid=import_to_tray(db,r['url'],r['title'],True,media_url=url)
+                    except Exception as e: log.warning('ig import: %s',safe_error(e))
+                    r['rights']=True
+            if fresh: db.req('POST','sources',data=fresh,prefer='resolution=ignore-duplicates,return=minimal')
+            new+=len(fresh); pin.update(checked=iso(now()),status=f'ok · {len(fresh)} new · {len(rows)} seen',count=len(rows))
+        except Exception as e: pin.update(checked=iso(now()),status='⚠ '+safe_error(e))
+        changed=True
+    if changed:
+        cur=db.settings(); cur['pins']=pins; db.req('PATCH','settings',{'id':'eq.1'},{'data':cur})
+        if new and cur.get('auto_calendar',True) and cur.get('times'):
+            rows=calendar(db.all('sources',{'rights':'eq.true'}),db.all('jobs'),now().astimezone(ZoneInfo(cur['timezone'])).date().isoformat(),cur)[:300]
+            if rows: db.req('POST','jobs',data=rows,prefer='resolution=ignore-duplicates,return=minimal')
+    return new
+
 def needs_render():
     # Cheap check used by GitHub Actions before installing FFmpeg.
     db=DB(); settings=db.settings(); housekeeping(db,settings)
+    try: discover_pins(db,settings)
+    except Exception as e: log.warning('pins: %s',safe_error(e))
+    settings=db.settings()
     if not settings.get('enabled'): return False
     if settings.get('force_day'): return True
     horizon=iso(now()+dt.timedelta(minutes=int(settings.get('lead_minutes',45))))
@@ -83,7 +128,7 @@ def dispatch(body,spawn):
     if op=='state':
         return {'settings':settings,'sources':db.all('sources',{'order':'published_at.asc.nullslast'}),'jobs':db.all('jobs',{'select':'id,source_id,publish_at,status,stage,attempts,youtube_id,title,description,error,history','order':'publish_at.asc'}),'connections':{p:bool(db.creds(p)) for p in ('youtube','canva')}}
     if op=='settings':
-        incoming=body['settings']; allowed={'daily','times','timezone','lead_minutes','canva','monthly_jobs','made_for_kids','synthetic','order','enabled','review','tray_cleanup'}; settings.update({k:v for k,v in incoming.items() if k in allowed}); validate_settings(settings)
+        incoming=body['settings']; allowed={'daily','times','timezone','lead_minutes','canva','monthly_jobs','made_for_kids','synthetic','order','enabled','review','tray_cleanup','auto_calendar'}; settings.update({k:v for k,v in incoming.items() if k in allowed}); validate_settings(settings)
         if settings.get('enabled') and not db.creds('youtube'): raise ValueError('Connect YouTube first')
         if settings.get('canva') and not db.creds('canva'): raise ValueError('Connect Canva first')
         db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True}
@@ -140,6 +185,29 @@ def dispatch(body,spawn):
         name=str(body.get('name','')); sid=tray.source_id(name)
         if db.all('jobs',{'source_id':'eq.'+sid,'status':'in.(queued,retry,running,review,processing)','select':'id'}): raise ValueError('File is scheduled; reschedule or wait until it is uploaded')
         tray.delete(name); db.req('PATCH','sources',{'id':'eq.'+sid},{'object_path':None,'rights':False}); return {'ok':True,'message':'Deleted from tray'}
+    if op=='pin':
+        plat=body.get('platform'); raw=str(body.get('handle','')).strip(); auth=body.get('auth','metadata')
+        if plat not in ('instagram','youtube') or auth not in ('authorized','metadata') or not raw: raise ValueError('Platform, profile and authorization required')
+        if plat=='instagram':
+            h=re.sub(r'^https?://(www\.)?instagram\.com/','',raw).strip('/@ ').split('/')[0]; url='https://www.instagram.com/'+h+'/'
+        else:
+            h=raw if raw.startswith('http') else 'https://www.youtube.com/'+('@'+raw.lstrip('@') if not raw.startswith('channel/') else raw); url=h
+        pins=[p for p in settings.get('pins') or [] if _pin_key(p['platform'],p['handle'])!=_pin_key(plat,h)]
+        if len(pins)>=50: raise ValueError('Max 50 pins')
+        pins.append({'platform':plat,'handle':h,'url':url,'auth':auth,'added':iso(now()),'status':'pending first check'}); settings['pins']=pins
+        db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); n=discover_pins(db,db.settings(),force=True); return {'ok':True,'message':f'Pinned. {n} new item(s) found.'}
+    if op=='unpin':
+        settings['pins']=[p for p in settings.get('pins') or [] if _pin_key(p['platform'],p['handle'])!=_pin_key(body.get('platform',''),str(body.get('handle','')))]
+        db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True,'message':'Unpinned (imported items kept)'}
+    if op=='pins_check': return {'count':discover_pins(db,settings,force=True),'message':'Pinned sources checked'}
+    if op=='tray_import_url':
+        if body.get('rights') is not True: raise ValueError('Confirm you own or have permission for this media')
+        urls=[u.strip() for u in str(body.get('urls','')).split() if u.strip()][:10]; done=0; errs=[]
+        for u in urls:
+            try: import_to_tray(db,u,u.rsplit('/',1)[-1].split('?')[0],True); done+=1
+            except Exception as e: errs.append(safe_error(e))
+        return {'count':done,'message':f'{done} imported'+(' · '+errs[0] if errs else '')}
+    if op=='tray_link': return {'url':tray.link(str(body.get('name','')))}
     if op=='connect': return {'url':oauth_start(db,body['provider'])}
     if op=='run_day':
         day=dt.date.fromisoformat(body['day']).isoformat(); settings['force_day']=day; db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True,'message':'Queued: the next hourly cloud run renders this day first.'}

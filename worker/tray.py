@@ -74,3 +74,19 @@ def delete(name):
         if v['fileName'] == name: b2('b2_delete_file_version', {'fileName': name, 'fileId': v['fileId']})
 
 def source_id(name): return 'tray:' + hashlib.sha256(name.encode()).hexdigest()[:24]
+
+def upload_file(path, name, content_type='b2/x-auto'):
+    """Server-side upload (used by authorized URL/API imports)."""
+    import os as _os, requests
+    a = auth(); u = b2('b2_get_upload_url', {'bucketId': a['bucket']}); size = _os.path.getsize(path)
+    if usage() + size > LIMIT: raise ValueError('Tray full: 10 GB limit')
+    with open(path, 'rb') as f:
+        r = requests.post(u['uploadUrl'], headers={'Authorization': u['authorizationToken'], 'X-Bz-File-Name': quote(name, safe='/'), 'Content-Type': content_type, 'X-Bz-Content-Sha1': 'do_not_verify', 'Content-Length': str(size)}, data=f, timeout=(15, 300))
+    if not r.ok: raise RuntimeError('B2 upload failed: HTTP ' + str(r.status_code))
+    return name
+
+def link(name, seconds=3600):
+    """Short-lived private preview URL for the dashboard."""
+    if not name.startswith(PREFIX) or '..' in name: raise ValueError('Invalid tray path')
+    a = auth(); t = b2('b2_get_download_authorization', {'bucketId': a['bucket'], 'fileNamePrefix': name, 'validDurationInSeconds': seconds})['authorizationToken']
+    return a['dl'] + '/file/' + quote(a['name']) + '/' + quote(name, safe='/') + '?Authorization=' + quote(t)

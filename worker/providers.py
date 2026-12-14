@@ -52,6 +52,28 @@ def instagram_import(url):
     if individual and not out: raise ValueError('Reel not found in authorized account')
     return out
 
+def ig_discovery(username):
+    """Metadata of another Instagram professional account via official Business Discovery (needs Meta token)."""
+    me=env('META_IG_USER_ID'); u=re.sub(r'[^A-Za-z0-9._]','',username)[:30]
+    r=graph(me,fields=f'business_discovery.username({u}){{media.limit(50){{id,caption,permalink,timestamp,media_type,media_product_type,thumbnail_url}}}}')
+    return [dict(id='igm:'+v['id'],platform='instagram',title=(v.get('caption') or 'Reel')[:200],url=v['permalink'],published_at=v['timestamp']) for v in r['business_discovery'].get('media',{}).get('data',[]) if v.get('media_type')=='VIDEO']
+
+def fetch_media(url,path):
+    """Direct authorized media file URL (https, audio/video only). Not for platform page URLs."""
+    host=(urlparse(url).hostname or '').lower()
+    if urlparse(url).scheme!='https': raise ValueError('Use an https direct media URL')
+    if any(host.endswith(d) for d in ('youtube.com','youtu.be','instagram.com','facebook.com','tiktok.com')): raise ValueError('Platform page links are not media files; pin the source instead')
+    with requests.get(url,stream=True,timeout=(15,90),allow_redirects=True) as r:
+        ct=r.headers.get('Content-Type','')
+        if r.status_code!=200 or not (ct.startswith('audio/') or ct.startswith('video/') or ct=='application/octet-stream'): raise ValueError('URL is not a downloadable audio/video file')
+        total=0
+        with open(path,'wb') as f:
+            for c in r.iter_content(65536):
+                total+=len(c)
+                if total>180_000_000: raise ValueError('Media exceeds 180 MB')
+                f.write(c)
+    return ct
+
 def download(url,path,headers=None,max_bytes=180_000_000):
     with requests.get(url,headers=headers,stream=True,timeout=(15,90),allow_redirects=False) as r:
         if r.status_code!=200: raise RuntimeError('Media download failed: HTTP '+str(r.status_code))
