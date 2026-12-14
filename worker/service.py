@@ -140,7 +140,7 @@ def make_api(spawn=None):
     def index(): return FileResponse(PUBLIC/'index.html',headers=sec)
     @app.get('/{name}')
     def static(name:str):
-        if name not in ('app.js','style.css'): raise HTTPException(404)
+        if name not in ('app.js','style.css','privacy.html'): raise HTTPException(404)
         return FileResponse(PUBLIC/name,headers=sec)
     @app.get('/oauth/{provider}')
     def callback(provider:str,state:str='',code:str='',error:str=''):
