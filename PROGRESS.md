@@ -17,7 +17,7 @@
 
 ## Next (in order)
 1. After B2 keys: upload 1 owned file in tray → Build calendar → `run_day` → watch Actions run → verify private video on UNSEEN SACH (review mode ON).
-2. Original-script mode for metadata-only sources: Gemini script → Kokoro TTS (`kokoro-onnx`, int8 model, voices hf_alpha/hm_omega for Hindi) → existing `render()`; save voiceover to tray `generated/`.
+2. Original-script mode for metadata-only sources: Gemini script → Kokoro TTS (`kokoro-onnx`, int8 model, voices hf_alpha/hm_omega for Hindi) → existing `render()`; save voiceover to tray `generated/`. Verified locally: kokoro-onnx int8 (92 MB) + voices (28 MB) speak Hindi (lang="hi", voice hf_alpha) on CPU, ~3.5x slower than real time (60 s voice ≈ 3.5 min); cache models with actions/cache.
 3. Background music: tray `music/` file mixed with sidechaincompress ducking.
 4. Multi-channel profiles (channels table; creds key `youtube:<channel>`), global emergency pause, events log, cost panel, 300-item calendar cap.
 5. Instagram: own account (Graph API) or Business Discovery metadata — needs Meta app + token.
