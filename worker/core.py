@@ -8,7 +8,8 @@ def parse(s): return dt.datetime.fromisoformat(s.replace('Z','+00:00'))
 def env(k):
     v=(os.getenv(k) or '').strip()
     if not v: raise ValueError(f'Missing configuration: {k}')
-    return v.split()[0]  # secrets never contain spaces; drops notes pasted after the value
+    v=v.split()[0].strip('"\'')  # secrets never contain spaces; drops notes/quotes pasted with the value
+    return re.sub(r'^'+re.escape(k)+'=','',v)  # tolerate 'NAME=value' pasted as the value
 
 def validate_settings(s):
     daily=int(s['daily']); times=s['times']; ZoneInfo(s['timezone'])
