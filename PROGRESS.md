@@ -11,12 +11,12 @@
 - Audio engine (`render.AUDIO_CHAIN`): FFmpeg denoise, silence trim, compressor, loudnorm -14 LUFS. Tested locally.
 - Review/approval mode, Gemini transcription + director, procedural visuals.
 
-## Blocked on owner
-- Backblaze account → private bucket → app key with "All buckets" Read+Write (needed to set CORS).
-  Then: Modal secret `shorts-b2` (B2_KEY_ID, B2_APP_KEY, B2_BUCKET) via popup + same 3 as GitHub secrets. Currently `shorts-b2` holds placeholder B2_PENDING=1.
+## Media Tray LIVE
+- B2 bucket `unseensach-tray-517717` (private), key `shorts-autopilot` (All buckets R/W). Modal secret `shorts-b2` set; real upload/list/delete verified via API; CORS set for dashboard origin.
+- GitHub secrets B2_KEY_ID, B2_BUCKET set; B2_APP_KEY pasted by owner (verify in repo settings).
 
 ## Next (in order)
-1. After B2 keys: upload 1 owned file in tray → Build calendar → `run_day` → watch Actions run → verify private video on UNSEEN SACH (review mode ON).
+1. Upload 1 owned file in tray → Build calendar → `run_day` → watch Actions run → verify private video on UNSEEN SACH (review mode ON).
 2. Original-script mode for metadata-only sources: Gemini script → Kokoro TTS (`kokoro-onnx`, int8 model, voices hf_alpha/hm_omega for Hindi) → existing `render()`; save voiceover to tray `generated/`. Verified locally: kokoro-onnx int8 (92 MB) + voices (28 MB) speak Hindi (lang="hi", voice hf_alpha) on CPU, ~3.5x slower than real time (60 s voice ≈ 3.5 min); cache models with actions/cache.
 3. Background music: tray `music/` file mixed with sidechaincompress ducking.
 4. Multi-channel profiles (channels table; creds key `youtube:<channel>`), global emergency pause, events log, cost panel, 300-item calendar cap.
