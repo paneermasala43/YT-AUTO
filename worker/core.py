@@ -25,7 +25,7 @@ def calendar(sources, jobs, start, settings):
     tz=ZoneInfo(settings['timezone']); d=dt.date.fromisoformat(start); occupied={parse(j['publish_at']).astimezone(tz) for j in jobs}; used={j['source_id'] for j in jobs}
     per_day={}
     for x in occupied: per_day[x.date()]=per_day.get(x.date(),0)+1
-    ordered=sorted((s for s in sources if s['id'] not in used),key=lambda s:(s.get('published_at') or s.get('created_at') or '',s['id']),reverse=settings.get('order')=='newest')
+    ordered=sorted((s for s in sources if s['id'] not in used and not (s.get('platform')=='tray' and not s.get('object_path'))),key=lambda s:(s.get('published_at') or s.get('created_at') or '',s['id']),reverse=settings.get('order')=='newest')
     result=[]; cutoff=now()+dt.timedelta(minutes=5)
     for s in ordered:
         while True:

@@ -4,6 +4,7 @@ from .core import DB, now, iso, parse, env, calendar, validate_settings
 from .providers import youtube_import, instagram_import, source_file, oauth_start, oauth_finish, canva_export, youtube_upload, check_youtube, access, YT
 from .render import extract,transcribe,director,render,check
 from .core import api
+from . import tray
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import PlainTextResponse, FileResponse
 from zoneinfo import ZoneInfo
@@ -48,6 +49,13 @@ def housekeeping(db,settings):
         db.update(j['id'],status='held',error='Missed production deadline; reschedule')
     for j in db.all('jobs',{'status':'eq.review','publish_at':'lte.'+iso(now()+dt.timedelta(minutes=5))}):
         db.update(j['id'],status='held',error='Not approved before publish time; video kept private')
+    # Free Media Tray space once a video is safely on YouTube.
+    if settings.get('tray_cleanup',True) and tray.enabled():
+        done={j['source_id'] for j in db.all('jobs',{'status':'in.(scheduled,published)','select':'source_id'})}
+        for s in db.all('sources',{'platform':'eq.tray','object_path':'like.b2:*'}):
+            if s['id'] in done:
+                try: tray.delete(s['object_path'][3:]); db.req('PATCH','sources',{'id':'eq.'+s['id']},{'object_path':None})
+                except Exception as e: log.warning('tray cleanup: %s',safe_error(e))
 
 def claim_and_render(db,settings,force_day=None):
     validate_settings(settings)
@@ -75,7 +83,7 @@ def dispatch(body,spawn):
     if op=='state':
         return {'settings':settings,'sources':db.all('sources',{'order':'published_at.asc.nullslast'}),'jobs':db.all('jobs',{'select':'id,source_id,publish_at,status,stage,attempts,youtube_id,title,description,error,history','order':'publish_at.asc'}),'connections':{p:bool(db.creds(p)) for p in ('youtube','canva')}}
     if op=='settings':
-        incoming=body['settings']; allowed={'daily','times','timezone','lead_minutes','canva','monthly_jobs','made_for_kids','synthetic','order','enabled','review'}; settings.update({k:v for k,v in incoming.items() if k in allowed}); validate_settings(settings)
+        incoming=body['settings']; allowed={'daily','times','timezone','lead_minutes','canva','monthly_jobs','made_for_kids','synthetic','order','enabled','review','tray_cleanup'}; settings.update({k:v for k,v in incoming.items() if k in allowed}); validate_settings(settings)
         if settings.get('enabled') and not db.creds('youtube'): raise ValueError('Connect YouTube first')
         if settings.get('canva') and not db.creds('canva'): raise ValueError('Connect Canva first')
         db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True}
@@ -112,6 +120,26 @@ def dispatch(body,spawn):
         j=db.req('GET','jobs',{'id':'eq.'+str(int(body['id']))})[0]
         if j['status']!='review': raise ValueError('Only videos waiting for approval')
         db.update(j['id'],status='processing',history=(j.get('history') or [])+[{'approved':iso(now())}],error=None); return {'ok':True,'message':'Approved; it will be scheduled on the next run.'}
+    if op=='tray':
+        if not tray.enabled(): return {'configured':False,'files':[],'used':0,'limit':tray.LIMIT}
+        f=tray.files(); return {'configured':True,'files':f,'used':sum(x['size'] for x in f),'limit':tray.LIMIT}
+    if op=='tray_slots':
+        items=body.get('files') or []
+        if not isinstance(items,list) or not 0<len(items)<=50: raise ValueError('Choose 1-50 files')
+        return {'slots':tray.upload_slots(items,env('OAUTH_BASE_URL').rstrip('/'))}
+    if op=='tray_add':
+        if body.get('rights') is not True: raise ValueError('Confirm you own or have permission for this media')
+        known={f['name'] for f in tray.files()}; base=now(); rows=[]
+        for i,x in enumerate(body.get('items') or []):
+            name=str(x.get('name',''))
+            if name not in known: raise ValueError('File not found in tray: upload again')
+            rows.append({'id':tray.source_id(name),'platform':'tray','title':str(x.get('title') or name.rsplit('/',1)[-1])[:200],'url':'','object_path':'b2:'+name,'rights':True,'published_at':iso(base+dt.timedelta(seconds=i))})
+        if rows: db.req('POST','sources',data=rows,prefer='resolution=ignore-duplicates,return=minimal')
+        return {'count':len(rows),'message':f'{len(rows)} file(s) added to library. Build calendar to schedule.'}
+    if op=='tray_delete':
+        name=str(body.get('name','')); sid=tray.source_id(name)
+        if db.all('jobs',{'source_id':'eq.'+sid,'status':'in.(queued,retry,running,review,processing)','select':'id'}): raise ValueError('File is scheduled; reschedule or wait until it is uploaded')
+        tray.delete(name); db.req('PATCH','sources',{'id':'eq.'+sid},{'object_path':None,'rights':False}); return {'ok':True,'message':'Deleted from tray'}
     if op=='connect': return {'url':oauth_start(db,body['provider'])}
     if op=='run_day':
         day=dt.date.fromisoformat(body['day']).isoformat(); settings['force_day']=day; db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True,'message':'Queued: the next hourly cloud run renders this day first.'}

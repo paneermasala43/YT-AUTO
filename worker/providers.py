@@ -65,6 +65,9 @@ def download(url,path,headers=None,max_bytes=180_000_000):
 
 def source_file(s,path):
     if not s['rights']: raise ValueError('Rights not confirmed')
+    if (s.get('object_path') or '').startswith('b2:'):
+        from . import tray
+        tray.download_to(s['object_path'][3:],path,download); return
     if s.get('object_path'):
         p=s['object_path'];
         if p.startswith('/') or '..' in p.split('/'): raise ValueError('Invalid object path')
