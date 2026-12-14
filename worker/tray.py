@@ -11,7 +11,7 @@ EXT = ('.mp3', '.m4a', '.wav', '.aac', '.ogg', '.mp4', '.mov', '.webm')
 _auth = {}
 
 def _env_creds():
-    v = [os.getenv(k, '').strip() for k in ('B2_KEY_ID', 'B2_APP_KEY', 'B2_BUCKET')]
+    v = [(os.getenv(k, '').split() or [''])[0] for k in ('B2_KEY_ID', 'B2_APP_KEY', 'B2_BUCKET')]
     return dict(zip(('id', 'key', 'bucket'), v)) if all(v) else None
 def creds():
     # Encrypted copy in Supabase (written by the dashboard host) wins, so runners need no separate B2 secret.

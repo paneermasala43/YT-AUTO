@@ -6,9 +6,9 @@ def now(): return dt.datetime.now(UTC)
 def iso(d): return d.astimezone(UTC).isoformat()
 def parse(s): return dt.datetime.fromisoformat(s.replace('Z','+00:00'))
 def env(k):
-    v=os.getenv(k)
+    v=(os.getenv(k) or '').strip()
     if not v: raise ValueError(f'Missing configuration: {k}')
-    return v
+    return v.split()[0]  # secrets never contain spaces; drops notes pasted after the value
 
 def validate_settings(s):
     daily=int(s['daily']); times=s['times']; ZoneInfo(s['timezone'])
