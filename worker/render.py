@@ -8,7 +8,20 @@ def run(*args): subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y'
 def probe(p): return json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-show_format','-of','json',str(p)],timeout=30))
 def extract(src,mp3): run('-i',src,'-vn','-t','177','-ac','1','-ar','16000','-b:a','48k',mp3)
 def transcribe(p):
+    if not os.getenv('GROQ_API_KEY'): return transcribe_gemini(p)
     with open(p,'rb') as f: return api('POST','https://api.groq.com/openai/v1/audio/transcriptions',headers={'Authorization':'Bearer '+env('GROQ_API_KEY')},files={'file':('audio.mp3',f,'audio/mpeg')},data={'model':os.getenv('GROQ_MODEL','whisper-large-v3-turbo'),'response_format':'verbose_json'},timeout=120).json()
+def transcribe_gemini(p):
+    # Fallback when no Groq key: Gemini transcribes the (<=177s, ~1 MB) mp3 inline. Timestamps are approximate.
+    import base64
+    data=base64.b64encode(Path(p).read_bytes()).decode()
+    prompt='Transcribe this speech verbatim in its original language. Return JSON only: {"text": full transcript, "segments": [{"start": seconds, "end": seconds, "text": sentence}]}. One segment per sentence, in order, timestamps in seconds.'
+    model=os.getenv('GEMINI_MODEL','gemini-2.5-flash'); r=api('POST',f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',headers={'x-goog-api-key':env('GEMINI_API_KEY')},json={'contents':[{'parts':[{'inline_data':{'mime_type':'audio/mpeg','data':data}},{'text':prompt}]}],'generationConfig':{'responseMimeType':'application/json'}},timeout=180).json()
+    t=json.loads(r['candidates'][0]['content']['parts'][0]['text']); segs=[]
+    for s in t.get('segments') or []:
+        try: a,b=float(s['start']),float(s['end']); txt=str(s['text']).strip()
+        except (KeyError,TypeError,ValueError): continue
+        if txt and b>a: segs.append({'start':a,'end':b,'text':txt})
+    return {'text':str(t.get('text','')).strip(),'segments':segs}
 KINDS=['guru','disciples','river','ocean','lotus','seed','cage','birds','mirror','diya','mountain','village','love','moon','sunrise','rain','cosmos','walk','tree','path','window','cloud','garden','stars']
 def director(transcript):
     text=str(transcript.get('text','')).strip(); segs=transcript.get('segments') or []
