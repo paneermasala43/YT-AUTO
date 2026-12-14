@@ -1,0 +1,1 @@
+{"name":"shorts-autopilot","version":"0.1.0","private":true,"type":"module","scripts":{"test":"node --check api/proxy.js && node --check public/app.js"},"engines":{"node":"22.x"}}

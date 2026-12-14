@@ -1,0 +1,8 @@
+.env*
+!.env.example
+.vercel/
+__pycache__/
+*.pyc
+.venv/
+*.mp4
+*.mp3
