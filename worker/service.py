@@ -5,7 +5,7 @@ from .providers import youtube_import, instagram_import, source_file, oauth_star
 from .render import extract,transcribe,director,render,check
 from .core import api
 from fastapi import FastAPI, Request, HTTPException
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, FileResponse
 from zoneinfo import ZoneInfo
 log=logging.getLogger(__name__)
 
@@ -15,6 +15,21 @@ def safe_error(e):
 
 def tick(force_day=None):
     db=DB(); settings=db.settings();
+    if force_day is None and settings.get('force_day'):
+        force_day=settings.pop('force_day'); db.req('PATCH','settings',{'id':'eq.1'},{'data':settings})
+    housekeeping(db,settings)
+    if not settings.get('enabled'): return {'status':'paused'}
+    return claim_and_render(db,settings,force_day)
+
+def needs_render():
+    # Cheap check used by GitHub Actions before installing FFmpeg.
+    db=DB(); settings=db.settings(); housekeeping(db,settings)
+    if not settings.get('enabled'): return False
+    if settings.get('force_day'): return True
+    horizon=iso(now()+dt.timedelta(minutes=int(settings.get('lead_minutes',45))))
+    return bool(db.all('jobs',{'status':'in.(queued,retry)','publish_at':'lte.'+horizon,'retry_at':'lte.'+iso(now()),'select':'id','limit':'1'}))
+
+def housekeeping(db,settings):
     # Expired running locks are held for review if upload might have started.
     for j in db.all('jobs',{'status':'eq.running','updated_at':'lt.'+iso(now()-dt.timedelta(minutes=45))}):
         db.update(j['id'],status='held' if j.get('upload_session') else ('retry' if j['attempts']<3 else 'failed'),error='Interrupted worker; review uncertain uploads',retry_at=iso(now()))
@@ -31,7 +46,10 @@ def tick(force_day=None):
     # Mark missed deadlines rather than silently losing queued jobs.
     for j in db.all('jobs',{'status':'in.(queued,retry)','publish_at':'lte.'+iso(now()+dt.timedelta(minutes=5))}):
         db.update(j['id'],status='held',error='Missed production deadline; reschedule')
-    if not settings.get('enabled'): return {'status':'paused'}
+    for j in db.all('jobs',{'status':'eq.review','publish_at':'lte.'+iso(now()+dt.timedelta(minutes=5))}):
+        db.update(j['id'],status='held',error='Not approved before publish time; video kept private')
+
+def claim_and_render(db,settings,force_day=None):
     validate_settings(settings)
     # One run per scheduler tick; explicit day action requests one due future job, then cron continues.
     jobs=db.req('POST','rpc/claim_job',data={'lead':settings['lead_minutes'],'cap':settings['monthly_jobs'],'force_day':force_day,'tz':settings['timezone']});
@@ -57,7 +75,7 @@ def dispatch(body,spawn):
     if op=='state':
         return {'settings':settings,'sources':db.all('sources',{'order':'published_at.asc.nullslast'}),'jobs':db.all('jobs',{'select':'id,source_id,publish_at,status,stage,attempts,youtube_id,title,description,error,history','order':'publish_at.asc'}),'connections':{p:bool(db.creds(p)) for p in ('youtube','canva')}}
     if op=='settings':
-        incoming=body['settings']; allowed={'daily','times','timezone','lead_minutes','canva','monthly_jobs','made_for_kids','synthetic','order','enabled'}; settings.update({k:v for k,v in incoming.items() if k in allowed}); validate_settings(settings)
+        incoming=body['settings']; allowed={'daily','times','timezone','lead_minutes','canva','monthly_jobs','made_for_kids','synthetic','order','enabled','review'}; settings.update({k:v for k,v in incoming.items() if k in allowed}); validate_settings(settings)
         if settings.get('enabled') and not db.creds('youtube'): raise ValueError('Connect YouTube first')
         if settings.get('canva') and not db.creds('canva'): raise ValueError('Connect Canva first')
         db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True}
@@ -90,9 +108,13 @@ def dispatch(body,spawn):
             api('PUT',YT+'videos',params={'part':'status'},headers={'Authorization':'Bearer '+access(db,'youtube')},json={'id':job['youtube_id'],'status':{'privacyStatus':'private','publishAt':iso(when),'selfDeclaredMadeForKids':settings['made_for_kids'],'containsSyntheticMedia':settings['synthetic']}}); db.update(job['id'],publish_at=iso(when),status='scheduled',error=None)
         else: db.update(job['id'],publish_at=iso(when),status='queued',retry_at=iso(now()),error=None)
         return {'ok':True}
+    if op=='approve':
+        j=db.req('GET','jobs',{'id':'eq.'+str(int(body['id']))})[0]
+        if j['status']!='review': raise ValueError('Only videos waiting for approval')
+        db.update(j['id'],status='processing',history=(j.get('history') or [])+[{'approved':iso(now())}],error=None); return {'ok':True,'message':'Approved; it will be scheduled on the next run.'}
     if op=='connect': return {'url':oauth_start(db,body['provider'])}
     if op=='run_day':
-        day=dt.date.fromisoformat(body['day']).isoformat(); spawn(day); return {'ok':True,'message':'Requested first job; cron processes the remaining due jobs.'}
+        day=dt.date.fromisoformat(body['day']).isoformat(); settings['force_day']=day; db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True,'message':'Queued: the next hourly cloud run renders this day first.'}
     if op=='reconcile':
         j=db.req('GET','jobs',{'id':'eq.'+str(int(body['id']))})[0]; vid=body['youtube_id'];
         if j['status']!='held' or not re.fullmatch(r'[A-Za-z0-9_-]{11}',vid): raise ValueError('Only held job and valid YouTube video ID')
@@ -101,13 +123,25 @@ def dispatch(body,spawn):
         db.update(j['id'],youtube_id=vid,target_channel=settings['channel'],upload_session=None,status='processing',error=None); return {'ok':True}
     raise ValueError('Unknown operation')
 
-def make_api(spawn):
+PUBLIC=Path(os.getenv('PUBLIC_DIR','/root/public'))
+def make_api(spawn=None):
     app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
-    @app.post('/')
-    def endpoint(body:dict,request:Request):
-        if not secrets.compare_digest(request.headers.get('Authorization',''),'Bearer '+env('WORKER_KEY')): raise HTTPException(401,'Unauthorized')
+    sec={'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Cache-Control':'no-store'}
+    def guarded(body,request,keys):
+        got=request.headers.get('Authorization','')
+        if not any(k and secrets.compare_digest(got,'Bearer '+k) for k in keys): raise HTTPException(401,'Unauthorized')
         try: return dispatch(body,spawn)
         except Exception as e: raise HTTPException(400,safe_error(e))
+    @app.post('/')
+    def endpoint(body:dict,request:Request): return guarded(body,request,[env('WORKER_KEY')])
+    @app.post('/api/proxy')
+    def proxy(body:dict,request:Request): return guarded(body,request,[os.getenv('ADMIN_KEY') or env('WORKER_KEY')])
+    @app.get('/')
+    def index(): return FileResponse(PUBLIC/'index.html',headers=sec)
+    @app.get('/{name}')
+    def static(name:str):
+        if name not in ('app.js','style.css'): raise HTTPException(404)
+        return FileResponse(PUBLIC/name,headers=sec)
     @app.get('/oauth/{provider}')
     def callback(provider:str,state:str='',code:str='',error:str=''):
         if provider not in ('youtube','canva') or error or not state or not code: return PlainTextResponse('Authorization cancelled or invalid.',status_code=400)

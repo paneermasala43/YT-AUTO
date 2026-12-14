@@ -15,7 +15,7 @@ def validate_settings(s):
     if not 1<=daily<=3 or len(times)!=daily or len(set(times))!=daily: raise ValueError('Select 1–3 distinct times')
     for t in times:
         if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d',t): raise ValueError('Use HH:MM')
-    if not 15<=int(s.get('lead_minutes',45))<=120: raise ValueError('Lead time 15–120 minutes')
+    if not 60<=int(s.get('lead_minutes',120))<=120: raise ValueError('Lead time 60–120 minutes (hourly cloud runner)')
     if not 1<=int(s.get('monthly_jobs',100))<=110: raise ValueError('Monthly attempt cap 1–110')
     if s.get('enabled') and (not s.get('channel') or type(s.get('made_for_kids')) is not bool or type(s.get('synthetic')) is not bool): raise ValueError('Confirm channel, audience and AI disclosure before enabling')
     if s.get('order') not in ('oldest','newest'): raise ValueError('Invalid order')

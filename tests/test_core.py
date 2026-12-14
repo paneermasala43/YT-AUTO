@@ -4,7 +4,7 @@ from unittest.mock import patch
 from worker.core import calendar,validate_settings,parse
 from worker.providers import youtube_import,instagram_import
 class CalendarTests(unittest.TestCase):
-    def settings(self): return {'daily':3,'times':['09:15','14:40','20:25'],'timezone':'Asia/Kolkata','order':'oldest','lead_minutes':45,'monthly_jobs':100,'enabled':False}
+    def settings(self): return {'daily':3,'times':['09:15','14:40','20:25'],'timezone':'Asia/Kolkata','order':'oldest','lead_minutes':120,'monthly_jobs':100,'enabled':False}
     @patch('worker.core.now',return_value=dt.datetime(2026,12,10,tzinfo=dt.timezone.utc))
     def test_300(self,_):
         sources=[{'id':str(i),'published_at':f'{i:03}'} for i in range(300)]; rows=calendar(sources,[],'2026-12-11',self.settings()); self.assertEqual(len(rows),300); self.assertEqual(rows[0]['source_id'],'0'); self.assertEqual(rows[0]['publish_at'],'2026-12-11T03:45:00+00:00'); self.assertEqual(len(set(r['publish_at'] for r in rows)),300); self.assertEqual(len(calendar(sources,rows,'2026-12-11',self.settings())),0)

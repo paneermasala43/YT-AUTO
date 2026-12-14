@@ -1,4 +1,14 @@
-# Shorts Autopilot — deployment starter
+# Shorts Autopilot
+
+## Current architecture (zero-cost, no card)
+- **Dashboard + API + OAuth callbacks:** Modal web endpoint (`modal_app.py`, 0.25 CPU, runs only on request). Open the Modal URL in a browser; unlock with `WORKER_KEY` (or `ADMIN_KEY` if set in the Modal secret).
+- **Rendering + uploads:** GitHub Actions (`.github/workflows/autopilot.yml`), hourly. A cheap check runs first; FFmpeg is installed and a video rendered only when a job is due. Private repos get 2,000 free Actions minutes/month; 3 Shorts/day uses roughly 1,000-1,400. Add the secrets listed in the workflow under GitHub → Settings → Secrets → Actions.
+- **Transcription:** Gemini (Groq optional: used only if `GROQ_API_KEY` is set).
+- **Approval mode:** enable "Approve each video before it is scheduled" in tab 5; videos upload private and wait for your Approve click.
+- Vercel is no longer used.
+- Lead time must be 60-120 minutes because the runner is hourly.
+
+## Original starter notes
 
 Independent implementation based on the supplied workflow handbook, not the original repository. Five tabs: Source & Calendar, AI Director, Render, Canva, YouTube. Default 3 per day (hard cap 3), per-video editable dates/times, IST, cloud processing, original/authorized media only. **Initially paused.**
 

@@ -155,5 +155,7 @@ def check_youtube(db,job,settings):
     if status.get('uploadStatus') in ('failed','rejected','deleted') or processing in ('failed','terminated'): db.update(job['id'],status='held',stage='youtube',error='YouTube processing/review failed'); return
     if processing!='succeeded' and status.get('uploadStatus')!='processed': return
     if not settings['enabled'] or parse(job['publish_at'])<=now()+dt.timedelta(minutes=3): db.update(job['id'],status='held',stage='youtube',error='Private video retained: automation paused or deadline missed'); return
+    if settings.get('review') and not any(isinstance(h,dict) and h.get('approved') for h in job.get('history') or []):
+        db.update(job['id'],status='review',stage='approval',error=None); return
     api('PUT',YT+'videos',params={'part':'status'},headers=h,json={'id':vid,'status':{'privacyStatus':'private','publishAt':iso(parse(job['publish_at'])),'selfDeclaredMadeForKids':settings['made_for_kids'],'containsSyntheticMedia':settings['synthetic']}})
     db.update(job['id'],status='scheduled',stage='done',error=None)
