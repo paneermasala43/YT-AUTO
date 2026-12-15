@@ -13,29 +13,54 @@ def env(k):
 
 def validate_settings(s):
     daily=int(s['daily']); times=s['times']; ZoneInfo(s['timezone'])
-    if not 1<=daily<=3 or len(times)!=daily or len(set(times))!=daily: raise ValueError('Select 1–3 distinct times')
-    for t in times:
+    if not 1<=daily<=3: raise ValueError('1–3 videos per day')
+    if not s.get('random_times') and (len(times)!=daily or len(set(times))!=daily): raise ValueError('Select 1–3 distinct times')
+    for c in s.get('channels') or []:
+        if not 1<=int(c.get('daily',1))<=3: raise ValueError('Har channel: 1–3 videos per day')
+    for t in list(times)+list(s.get('window') or []):
         if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d',t): raise ValueError('Use HH:MM')
     if not 60<=int(s.get('lead_minutes',120))<=120: raise ValueError('Lead time 60–120 minutes (hourly cloud runner)')
-    if not 1<=int(s.get('monthly_jobs',100))<=110: raise ValueError('Monthly attempt cap 1–110')
+    if not 1<=int(s.get('monthly_jobs',100))<=300: raise ValueError('Monthly attempt cap 1–300')
     if s.get('enabled') and (not s.get('channel') or type(s.get('made_for_kids')) is not bool or type(s.get('synthetic')) is not bool): raise ValueError('Confirm channel, audience and AI disclosure before enabling')
     if s.get('order') not in ('oldest','newest'): raise ValueError('Invalid order')
     return s
 
+def channels_of(s):
+    """Connected YouTube channels; legacy single-channel settings become one entry."""
+    ch=[c for c in (s.get('channels') or []) if c.get('id')]
+    if not ch: ch=[{'id':s.get('channel'),'name':s.get('channel_name',''),'handle':s.get('handle',''),'daily':int(s.get('daily',1)),'on':True}]
+    return ch
+
+def day_times(s,cid,day,n):
+    """Fixed times, or a different random set every day per channel (stable once chosen, spaced apart)."""
+    if not s.get('random_times'): return sorted(s['times'])[:n]
+    import random; r=random.Random(f'{cid}|{day}'); a,b=s.get('window') or ['09:00','21:30']
+    lo=int(a[:2])*60+int(a[3:]); hi=int(b[:2])*60+int(b[3:]); gap=min(150,(hi-lo)//max(n,1))
+    for _ in range(300):
+        xs=sorted(r.randrange(lo,hi+1) for _ in range(n))
+        if all(y-x>=gap for x,y in zip(xs,xs[1:])): break
+    return [f'{x//60:02d}:{x%60:02d}' for x in xs]
+
 def calendar(sources, jobs, start, settings):
-    tz=ZoneInfo(settings['timezone']); d=dt.date.fromisoformat(start); occupied={parse(j['publish_at']).astimezone(tz) for j in jobs}; used={j['source_id'] for j in jobs}
-    per_day={}
-    for x in occupied: per_day[x.date()]=per_day.get(x.date(),0)+1
-    ordered=sorted((s for s in sources if s['id'] not in used and not (s.get('platform')=='tray' and not s.get('object_path'))),key=lambda s:(s.get('published_at') or s.get('created_at') or '',s['id']),reverse=settings.get('order')=='newest')
-    result=[]; cutoff=now()+dt.timedelta(minutes=5)
-    for s in ordered:
-        while True:
-            options=[dt.datetime.combine(d,dt.time.fromisoformat(t),tz) for t in sorted(settings['times'])]
-            free=[x for x in options if x not in occupied and x>cutoff and per_day.get(d,0)<settings['daily']]
-            if free: break
-            d+=dt.timedelta(days=1)
-        slot=free[0]; occupied.add(slot); per_day[d]=per_day.get(d,0)+1
-        result.append({'source_id':s['id'],'publish_at':iso(slot)})
+    tz=ZoneInfo(settings['timezone']); chans=[c for c in channels_of(settings) if c.get('on',True)]
+    main=chans[0]['id'] if chans else None; used={j['source_id'] for j in jobs}; count={}; taken=set()
+    for j in jobs:
+        t=parse(j['publish_at']); taken.add(t); k=(j.get('target_channel') or main,t.astimezone(tz).date()); count[k]=count.get(k,0)+1
+    assign=settings.get('assign') or {}
+    pool=sorted((s for s in sources if s['id'] not in used and not (s.get('platform')=='tray' and not s.get('object_path'))),key=lambda s:(s.get('published_at') or s.get('created_at') or '',s['id']),reverse=settings.get('order')=='newest')
+    result=[]; cutoff=now()+dt.timedelta(minutes=5); d=dt.date.fromisoformat(start)
+    for _ in range(800):
+        if not pool or not chans: break
+        for c in chans:
+            n=max(1,min(3,int(c.get('daily',1)))); have=count.get((c['id'],d),0)
+            for t in day_times(settings,c['id'],d.isoformat(),n)[have:]:
+                slot=dt.datetime.combine(d,dt.time.fromisoformat(t),tz)
+                if slot<=cutoff or slot in taken: continue
+                s=next((x for x in pool if assign.get(x['id']) in (None,c['id'])),None)
+                if not s: break
+                pool.remove(s); taken.add(slot); count[(c['id'],d)]=count.get((c['id'],d),0)+1
+                result.append({'source_id':s['id'],'publish_at':iso(slot),'target_channel':c['id']})
+        d+=dt.timedelta(days=1)
     return result
 
 def api(method,url,**kw):

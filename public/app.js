@@ -29,52 +29,64 @@ const srcOf = (id) => state.sources.find((s) => s.id === id) || {};
 const card = (title, ...kids) => h('section', { class: 'card' }, h('h3', {}, title), ...kids);
 function putFile(slot, file, onp) { return new Promise((ok, bad) => { const x = new XMLHttpRequest(); x.open('POST', slot.url); x.setRequestHeader('Authorization', slot.token); x.setRequestHeader('X-Bz-File-Name', encodeURIComponent(slot.name)); x.setRequestHeader('Content-Type', 'b2/x-auto'); x.setRequestHeader('X-Bz-Content-Sha1', 'do_not_verify'); x.upload.onprogress = (e) => e.lengthComputable && onp(e.loaded / e.total); x.onload = () => (x.status === 200 ? ok() : bad(Error('Upload fail: HTTP ' + x.status))); x.onerror = () => bad(Error('Upload ruk gaya (network)')); x.send(file); }); }
 
-// ------------------------------------------------------------------ step 1: source
+// ------------------------------------------------------------------ step 1: calendar (front page) + channels + source
 function linkKind(v) {
   try { const u = new URL(v.startsWith('http') ? v : 'https://' + v); const host = u.hostname.replace(/^www\.|^m\./, ''); const path = u.pathname.split('/').filter(Boolean);
     if (host === 'youtube.com' && path[0] && (path[0].startsWith('@') || path[0] === 'channel' || path[0] === 'c')) return 'youtube';
-    if (host === 'instagram.com' && path.length === 1) return 'instagram';
     if (/youtube\.com|youtu\.be|instagram\.com|facebook\.com|tiktok\.com/.test(host)) return 'post';
-    return 'file'; } catch { return v.startsWith('@') ? 'youtube' : /^[\w.]+$/.test(v) ? 'instagram' : 'bad'; }
+    return 'file'; } catch { return v.startsWith('@') ? 'youtube' : 'bad'; }
+}
+const chans = () => state.channels || [];
+const chanName = (id) => (chans().find((c) => c.id === id) || chans()[0] || {}).name || 'Channel';
+const chanIdx = (id) => Math.max(0, chans().findIndex((c) => c.id === id));
+function calendarCard() {
+  const today = dayOf(new Date().toISOString());
+  const jobs = [...state.jobs].filter((j) => dayOf(j.publish_at) >= today || ['held', 'failed', 'review'].includes(j.status)).sort((a, b) => a.publish_at.localeCompare(b.publish_at));
+  const days = {}; jobs.forEach((j) => (days[dayOf(j.publish_at)] ||= []).push(j));
+  const list = Object.entries(days).slice(0, 21).map(([d, js]) => h('div', { class: 'day' + (d === today ? ' today' : '') }, h('div', { class: 'dhead' }, h('b', {}, d === today ? 'Aaj · ' + new Date(d + 'T00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : new Date(d + 'T00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' })), h('small', { class: 'muted' }, js.length + ' video')),
+    js.map((j) => h('div', { class: 'job' }, h('time', {}, fmt(j.publish_at).split(', ').pop()), chans().length > 1 ? h('span', { class: 'chip c' + (chanIdx(j.target_channel) % 4) }, chanName(j.target_channel)) : null,
+      h('span', { class: 'jt' }, j.title || srcOf(j.source_id).title || 'Video #' + j.id), pill(j.status), j.youtube_id ? h('a', { href: 'https://youtu.be/' + j.youtube_id, target: '_blank', rel: 'noopener', class: 'btnlink' }, '▶') : null))));
+  return card('📅 Content Calendar', h('small', { class: 'muted' }, state.settings.enabled ? 'Sab automatic: har ghante cloud check karta hai, time se pehle video banta hai aur seedha YouTube par schedule ho jaata hai.' : '⏸ Autopilot paused hai: upar "Paused" dabake chalu karo.'),
+    list.length ? h('div', { class: 'cal' }, list) : h('p', { class: 'muted' }, 'Calendar khaali hai. Neeche audio/video upload karo, ye apne aap calendar mein lag jayega.'));
+}
+function channelsCard() {
+  const s = state.settings;
+  const rows = chans().map((c, i) => { const sel = h('select', { onchange: async (e) => { try { note(await act('channel', { id: c.id, daily: Number(e.target.value) })); } catch (err) { note(err.message, true); } } }, [1, 2, 3].map((n) => h('option', { value: n, selected: Number(c.daily || 1) === n }, n + ' video / din')));
+    const on = h('input', { type: 'checkbox', checked: c.on !== false }); on.onchange = async () => { try { note(await act('channel', { id: c.id, on: on.checked })); } catch (e) { on.checked = !on.checked; note(e.message, true); } };
+    return h('li', {}, h('span', { class: 'dot c' + (i % 4) }), h('div', {}, h('b', {}, c.name || c.id), h('small', { class: 'muted' }, c.handle ? '@' + c.handle : c.id)), sel, h('label', { class: 'check' }, on, ' On'),
+      i ? btn('✕', async () => { if (!confirm(`${c.name} hatayein? Iske queued videos calendar se hat jayenge.`)) return; return act('channel', { id: c.id, remove: true }); }, 'ghost sm') : h('span', { class: 'muted sm' }, 'main')); });
+  const rnd = h('input', { type: 'checkbox', checked: !!s.random_times }); rnd.onchange = async () => { try { note(await act('settings', { settings: { random_times: rnd.checked } }, rnd.checked ? 'Har din alag time ✓' : 'Fixed time')); } catch (e) { rnd.checked = !rnd.checked; note(e.message, true); } };
+  const w = s.window || ['09:00', '21:30'], wa = h('input', { type: 'time', value: w[0] }), wb = h('input', { type: 'time', value: w[1] });
+  const saveW = async () => { try { note(await act('settings', { settings: { window: [wa.value, wb.value] } }, 'Upload window save ✓')); } catch (e) { note(e.message, true); } }; wa.onchange = wb.onchange = saveW;
+  return card('📺 YouTube Channels', chans().length && chans()[0].id ? h('ul', { class: 'pins' }, rows) : h('p', { class: 'muted' }, 'Abhi koi channel connected nahi.'),
+    h('div', { class: 'row' }, btn('➕ YouTube channel jodo', async () => { location.href = (await api('connect', { provider: 'youtube' })).url; }, 'primary'), h('small', { class: 'muted' }, 'Google par jo channel chunoge wahi judega. Doosra channel: dobara dabao aur doosra chuno.')),
+    h('div', { class: 'row' }, h('label', { class: 'check' }, rnd, ' Har din upload time badlo (random)'), h('span', { class: 'muted' }, 'beech mein:'), wa, h('span', { class: 'muted' }, 'se'), wb));
 }
 function stepSource() {
-  const s = state.settings, input = h('input', { placeholder: 'YouTube channel / Instagram page / audio-video file link' });
-  const own = h('input', { type: 'checkbox' }); const hint = h('small', { class: 'muted' }, 'Link daalo, baaki tool khud karega.');
-  input.oninput = () => { const k = linkKind(input.value.trim()); hint.textContent = { youtube: '▶ YouTube channel: pin hoga, naye videos khud aate rahenge', instagram: '📸 Instagram page: pin hoga', file: '⬇️ File link: seedha Media Tray mein jayegi', post: '⚠ Single post/reel link nahi chalta: channel/page ka link ya file daalo', bad: 'Link sahi nahi lag raha' }[k] || ''; };
+  const input = h('input', { placeholder: 'Apne YouTube channel ka link ya audio/video file ka link' });
+  const own = h('input', { type: 'checkbox', checked: true }); const hint = h('small', { class: 'muted' }, 'Upload karo ya link daalo: baaki sab automatic.');
+  const target = h('select', {}, h('option', { value: '' }, 'Auto (sab channels mein baant do)'), chans().filter((c) => c.id).map((c) => h('option', { value: c.id }, c.name)));
+  input.oninput = () => { const k = linkKind(input.value.trim()); hint.textContent = { youtube: '▶ YouTube channel pin hoga: naye videos ki list aati rahegi', file: '⬇️ File link: seedha cloud tray aur calendar mein', post: '⚠ Single video/reel link nahi chalta: file upload karo', bad: 'Link sahi nahi lag raha' }[k] || ''; };
   const add = btn('➕ Add karo', async () => {
     const v = input.value.trim(); const k = linkKind(v); if (!v) throw Error('Pehle link daalo');
-    if (k === 'youtube' || k === 'instagram') { await api('pin', { platform: k, handle: v, auth: own.checked ? 'authorized' : 'metadata' }); input.value = ''; await api('pins_check', {}).catch(() => {}); await load(); return 'Pin ho gaya ✓ videos list ho rahe hain'; }
+    if (k === 'youtube') { await api('pin', { platform: 'youtube', handle: v, auth: own.checked ? 'authorized' : 'metadata' }); input.value = ''; await api('pins_check', {}).catch(() => {}); await load(); return 'Pin ho gaya ✓'; }
     if (k === 'file') { if (!own.checked) throw Error('Tick karo: ye media mera hai / permission hai'); const r = await act('tray_import_url', { urls: [v], rights: true }); input.value = ''; return r; }
-    throw Error('Ye link support nahi hai: channel/page link ya file link do');
+    throw Error('Ye link support nahi hai: file upload karo');
   }, 'primary');
-  const drop = h('label', { class: 'drop' }, h('b', {}, '⬆️ Audio / video yahan chhodo'), h('small', {}, 'MP3 · M4A · WAV · MP4 · max 180 MB · seedha cloud tray mein'), h('input', { type: 'file', multiple: true, accept: 'audio/*,video/*', hidden: true }));
+  const drop = h('label', { class: 'drop' }, h('b', {}, '⬆️ Audio / video yahan chhodo'), h('small', {}, 'MP3 · M4A · WAV · MP4 · max 180 MB · upload hote hi calendar mein lag jayega'), h('input', { type: 'file', multiple: true, accept: 'audio/*,video/*', hidden: true }));
   const bar = h('div', { class: 'bar' }, h('i'));
   const upload = async (files) => { if (!files.length) return; if (!own.checked) return note('Upload se pehle tick karo: ye media mera hai / permission hai', true);
     try { const { slots } = await api('tray_slots', { files: [...files].map((f) => ({ name: f.name, size: f.size })) });
       for (let i = 0; i < files.length; i++) await putFile(slots[i], files[i], (p) => (bar.firstChild.style.width = ((i + p) / files.length * 100) + '%'));
-      note(await act('tray_add', { rights: true, items: slots.map((x, i) => ({ name: x.name, title: files[i].name.replace(/\.[^.]+$/, '') })) })); } catch (e) { note(e.message, true); } finally { bar.firstChild.style.width = 0; } };
+      note(await act('tray_add', { rights: true, items: slots.map((x, i) => ({ name: x.name, title: files[i].name.replace(/\.[^.]+$/, ''), channel: target.value })) })); } catch (e) { note(e.message, true); } finally { bar.firstChild.style.width = 0; } };
   drop.querySelector('input').onchange = (e) => upload(e.target.files);
   drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); }; drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); upload(e.dataTransfer.files); };
-
-  const pins = (s.pins || []).map((p) => h('li', {}, h('span', {}, p.platform === 'youtube' ? '▶' : '📸'), h('div', {}, h('b', {}, p.handle.replace(/^https?:\/\/(www\.)?/, '')), h('small', { class: /⚠/.test(p.status || '') ? 'warnc' : 'muted' }, p.status || 'check pending')),
+  const pins = (state.settings.pins || []).filter((p) => p.platform === 'youtube').map((p) => h('li', {}, h('span', {}, '▶'), h('div', {}, h('b', {}, p.handle.replace(/^https?:\/\/(www\.)?/, '')), h('small', { class: 'muted' }, p.status || 'check pending')),
     h('em', {}, p.auth === 'authorized' ? 'authorized' : 'reference'), btn('✕', () => act('unpin', { platform: p.platform, handle: p.handle }, 'Unpin ho gaya'), 'ghost sm')));
-
-  const ready = state.sources.filter((x) => x.rights && (x.object_path || x.platform === 'instagram')), ref = state.sources.length - ready.length;
-  const jobs = [...state.jobs].filter((j) => !['published'].includes(j.status)).sort((a, b) => a.publish_at.localeCompare(b.publish_at));
-  const days = {}; jobs.forEach((j) => (days[dayOf(j.publish_at)] ||= []).push(j));
-  const today = dayOf(new Date().toISOString());
-  const cal = Object.entries(days).slice(0, 40).map(([d, list]) => h('div', { class: 'day' }, h('div', { class: 'dhead' }, h('b', {}, new Date(d + 'T00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' })), btn('▶ Is din ke sab banao', () => runDay(d), 'primary sm')),
-    list.map((j) => h('div', { class: 'job' }, h('time', {}, fmt(j.publish_at).split(', ').pop()), h('span', { class: 'jt' }, j.title || srcOf(j.source_id).title || 'Video #' + j.id), pill(j.status),
-      btn('Scenes →', () => { pick = j.id; go(2); }, 'ghost sm')))));
-  return [
-    card('🔗 1. Source add karo', h('div', { class: 'row' }, input, add), h('label', { class: 'check' }, own, ' Ye media mera hai ya owner ki permission hai (authorized)'), hint, drop, bar),
-    card('📌 Pinned channels / pages', pins.length ? h('ul', { class: 'pins' }, pins) : h('p', { class: 'muted' }, 'Abhi koi pin nahi. Upar channel ya page ka link daalo.'),
-      h('div', { class: 'row' }, btn('↻ Sab abhi check karo', () => act('pins_check', {}, 'Pins check ho gaye')), h('small', { class: 'muted' }, `${ready.length} video ready (authorized) · ${ref} sirf reference`))),
-    card('📅 Content Calendar', h('div', { class: 'row' }, h('small', { class: 'muted' }, `Roz ${s.daily} video · ${(s.times || []).join(', ')} · max 300 line mein`),
-      btn('📅 Calendar banao / update karo', () => act('calendar', { start: today }), 'primary')),
-      cal.length ? h('div', { class: 'cal' }, cal) : h('p', { class: 'muted' }, 'Calendar khaali hai. Authorized media add karke "Calendar banao" dabao.')),
-  ];
+  return [calendarCard(), channelsCard(),
+    card('🎙️ Source: audio/video daalo', h('div', { class: 'row' }, input, add), h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Kis channel par:'), target), h('label', { class: 'check' }, own, ' Ye media mera hai ya owner ki permission hai'), hint, drop, bar,
+      pins.length ? h('ul', { class: 'pins' }, pins) : null)];
 }
 
 // ------------------------------------------------------------------ step 2: scenes + AI director (3D preview)
@@ -112,7 +124,7 @@ function stepRender() {
   const rows = active.map((j) => { const i = Math.max(0, STAGES.indexOf(j.stage)); const done = ['review', 'processing', 'scheduled', 'published'].includes(j.status);
     return h('div', { class: 'res' }, h('span', { class: 'num' }, j.id), h('div', { class: 'grow' }, h('b', {}, j.title || srcOf(j.source_id).title || 'Video #' + j.id),
       h('small', { class: 'muted' }, fmt(j.publish_at) + ' · ' + (done ? 'Ban gaya ✓' : STAGE_TXT[j.stage] || j.stage)), h('div', { class: 'bar' }, h('i', { style: `width:${done ? 100 : Math.round(i / (STAGES.length - 1) * 100)}%` })), j.error ? h('small', { class: 'warnc' }, j.error) : null),
-      pill(j.status), done ? btn('⬇ Download', () => download(j), 'ghost sm') : null, j.youtube_id ? h('a', { href: 'https://youtu.be/' + j.youtube_id, target: '_blank', rel: 'noopener', class: 'btnlink' }, '▶ YouTube') : null); });
+      pill(j.status), j.youtube_id ? h('a', { href: 'https://youtu.be/' + j.youtube_id, target: '_blank', rel: 'noopener', class: 'btnlink' }, '▶ YouTube') : null); });
   return [card('🎞️ Render', h('div', { class: 'row' }, btn('▶ Aaj ke sab videos banao', () => runDay(today), 'primary'), h('small', { class: 'muted' }, state.instant ? 'Click karte hi cloud render shuru: phone band kar sakte ho.' : 'Cloud render agle hourly run mein shuru hoga (instant start ke liye GitHub token chahiye).')),
       rows.length ? h('div', { class: 'board' }, rows) : h('p', { class: 'muted' }, 'Kuch render nahi ho raha. Step 1 mein calendar banao.'))];
 }
@@ -140,7 +152,7 @@ function stepPublish() {
     j.status === 'review' ? btn('✔ Approve', () => act('approve', { id: j.id }), 'primary sm') : null));
   const devLink = btn('📱 Is device ko link karo', async () => { const url = location.origin + '/#k=' + encodeURIComponent(key); await navigator.clipboard.writeText(url).catch(() => prompt('Ye link copy karo:', url)); return 'Link copy ho gaya: phone par kholo, key nahi poochega. Ise kisi ko mat bhejna.'; }, 'ghost');
   return [
-    card('🚦 Autopilot', h('div', { class: 'grid2' }, tog('Autopilot chalu (roz videos banenge)', 'enabled'), tog('Review mode: pehle private, approve ke baad public', 'review'), tog('Final video Media Tray mein rakho (download ke liye)', 'keep_generated_media'), tog('Auto calendar (pins se naye videos)', 'auto_calendar')),
+    card('🚦 Autopilot', h('div', { class: 'grid2' }, tog('Autopilot chalu (roz videos banenge)', 'enabled'), tog('Upload se pehle mujhse poochho (approval)', 'review'), tog('Auto calendar (naye uploads apne aap lagao)', 'auto_calendar')),
       h('div', { class: 'row' }, s.enabled ? btn('⛔ EMERGENCY PAUSE', () => act('settings', { settings: { enabled: false } }, 'Sab ruk gaya. Koi upload nahi hoga.'), 'danger') : null,
         yt ? h('span', { class: 'st ok' }, '✓ YouTube: ' + (s.channel_name || 'connected')) : btn('YouTube connect karo', async () => { location.href = (await api('connect', { provider: 'youtube' })).url; }, 'primary'), devLink)),
     card('📺 YouTube videos', board.length ? h('div', { class: 'board' }, board) : h('p', { class: 'muted' }, 'Abhi koi video nahi bana.')),

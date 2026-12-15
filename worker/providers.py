@@ -118,6 +118,10 @@ def source_file(s,path):
 
 def redirect(provider): return env('OAUTH_BASE_URL').rstrip('/')+'/oauth/'+provider
 
+def ykey(db,cid):
+    """Credential row for one connected channel (legacy main channel uses 'youtube')."""
+    return 'youtube:'+cid if cid and db.creds('youtube:'+cid) else 'youtube'
+
 def oauth_start(db,provider):
     if provider not in ('youtube','canva'): raise ValueError('Unknown provider')
     state=secrets.token_urlsafe(32); verifier=secrets.token_urlsafe(64); challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
@@ -139,11 +143,17 @@ def oauth_finish(db,provider,state,code):
     db.req('DELETE','credentials',{'id':'eq.oauth:'+state})
     token=token_request(provider,{'grant_type':'authorization_code','code':code,'code_verifier':record['verifier'],'redirect_uri':redirect(provider)})
     if not token.get('refresh_token'): raise ValueError('Provider did not return refresh token; reconnect with consent')
-    token['expires_at']=iso(now()+dt.timedelta(seconds=int(token['expires_in']))); db.save_creds(provider,token)
-    if provider=='youtube':
-        info=api('GET',YT+'channels',params={'part':'snippet','mine':'true'},headers={'Authorization':'Bearer '+token['access_token']}).json()['items']
-        if len(info)!=1: raise ValueError('Select one YouTube channel')
-        settings=db.settings(); settings.update(channel=info[0]['id'],channel_name=info[0]['snippet']['title'],enabled=False); db.req('PATCH','settings',{'id':'eq.1'},{'data':settings})
+    token['expires_at']=iso(now()+dt.timedelta(seconds=int(token['expires_in'])))
+    if provider!='youtube': db.save_creds(provider,token); return
+    from .core import channels_of
+    info=api('GET',YT+'channels',params={'part':'snippet','mine':'true'},headers={'Authorization':'Bearer '+token['access_token']}).json()['items']
+    if len(info)!=1: raise ValueError('Select one YouTube channel')
+    cid=info[0]['id']; sn=info[0]['snippet']; db.save_creds('youtube:'+cid,token); settings=db.settings()
+    if not settings.get('channel') or settings['channel']==cid:
+        db.save_creds('youtube',token); settings.update(channel=cid,channel_name=sn['title'])
+    chans=[c for c in channels_of(settings) if c.get('id')]
+    if cid not in [c['id'] for c in chans]: chans.append({'id':cid,'name':sn['title'],'handle':(sn.get('customUrl') or '').lstrip('@'),'daily':1,'on':True})
+    settings['channels']=chans; db.req('PATCH','settings',{'id':'eq.1'},{'data':settings})
 
 def access(db,provider):
     t=db.creds(provider)
@@ -174,23 +184,26 @@ def canva_export(db,src,dst):
         pass
 
 def youtube_upload(db,job,settings,path,title,desc):
-    token=access(db,'youtube'); h={'Authorization':'Bearer '+token}; channel=api('GET',YT+'channels',params={'part':'id','mine':'true'},headers=h).json()['items']
-    if len(channel)!=1 or channel[0]['id']!=settings['channel']: raise ValueError('Connected YouTube channel mismatch')
+    ch=job.get('target_channel') or settings['channel']
+    token=access(db,ykey(db,ch)); h={'Authorization':'Bearer '+token}; channel=api('GET',YT+'channels',params={'part':'id','mine':'true'},headers=h).json()['items']
+    if len(channel)!=1 or channel[0]['id']!=ch: raise ValueError('Connected YouTube channel mismatch')
     size=Path(path).stat().st_size
     # Start PRIVATE, schedule only after processing succeeds. Persist session before media bytes.
     metadata={'snippet':{'title':title,'description':desc,'categoryId':'22'},'status':{'privacyStatus':'private','selfDeclaredMadeForKids':settings['made_for_kids'],'containsSyntheticMedia':settings['synthetic']}}
     r=api('POST','https://www.googleapis.com/upload/youtube/v3/videos',params={'uploadType':'resumable','part':'snippet,status'},headers={**h,'X-Upload-Content-Length':str(size),'X-Upload-Content-Type':'video/mp4'},json=metadata)
     loc=r.headers['Location']; host=urlparse(loc).hostname
     if urlparse(loc).scheme!='https' or host not in ('www.googleapis.com','youtube.googleapis.com'): raise ValueError('Invalid upload URL')
-    db.update(job['id'],stage='upload',target_channel=settings['channel'],upload_session=loc,upload_size=size,title=title,description=desc)
+    db.update(job['id'],stage='upload',target_channel=ch,upload_session=loc,upload_size=size,title=title,description=desc)
     with open(path,'rb') as f:
         response=api('PUT',loc,headers={**h,'Content-Type':'video/mp4','Content-Length':str(size),'Content-Range':f'bytes 0-{size-1}/{size}'},data=f,timeout=240)
     video=response.json()['id']; db.update(job['id'],youtube_id=video,status='processing',stage='youtube_processing',upload_session=None); return video
 
 def check_youtube(db,job,settings):
-    if job.get('target_channel') != settings.get('channel'):
-        db.update(job['id'],status='held',error='Connected channel changed; review in YouTube Studio'); return
-    h={'Authorization':'Bearer '+access(db,'youtube')}; vid=job['youtube_id']; items=api('GET',YT+'videos',params={'part':'status,processingDetails','id':vid},headers=h).json()['items']
+    from .core import channels_of
+    ch=job.get('target_channel') or settings.get('channel')
+    if ch not in {c['id'] for c in channels_of(settings)}|{settings.get('channel')}:
+        db.update(job['id'],status='held',error='Channel removed; review in YouTube Studio'); return
+    h={'Authorization':'Bearer '+access(db,ykey(db,ch))}; vid=job['youtube_id']; items=api('GET',YT+'videos',params={'part':'status,processingDetails','id':vid},headers=h).json()['items']
     if not items: raise ValueError('Uploaded video not found')
     v=items[0]; status=v['status']; processing=v.get('processingDetails',{}).get('processingStatus')
     if status.get('uploadStatus') in ('failed','rejected','deleted') or processing in ('failed','terminated'): db.update(job['id'],status='held',stage='youtube',error='YouTube processing/review failed'); return

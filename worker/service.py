@@ -1,7 +1,7 @@
 import os, datetime as dt, tempfile, secrets, logging, re
 from pathlib import Path
-from .core import DB, now, iso, parse, env, calendar, validate_settings
-from .providers import youtube_import, instagram_import, ig_discovery, fetch_media, graph, source_file, oauth_start, oauth_finish, canva_export, youtube_upload, check_youtube, access, YT
+from .core import DB, now, iso, parse, env, calendar, validate_settings, channels_of
+from .providers import youtube_import, instagram_import, ig_discovery, fetch_media, graph, source_file, oauth_start, oauth_finish, canva_export, youtube_upload, check_youtube, access, ykey, YT
 from .render import extract,transcribe,director,render,check
 from .core import api
 from . import tray
@@ -86,11 +86,15 @@ def discover_pins(db,settings,force=False):
         changed=True
     if changed:
         cur=db.settings(); cur['pins']=pins; db.req('PATCH','settings',{'id':'eq.1'},{'data':cur})
-        if new and cur.get('auto_calendar',True) and cur.get('times'):
-            jobs=db.all('jobs'); room=calendar_capacity(jobs)
-            rows=calendar([s for s in db.all('sources',{'rights':'eq.true'}) if ready_source(s)],jobs,now().astimezone(ZoneInfo(cur['timezone'])).date().isoformat(),cur)[:room] if room else []
-            if rows: db.req('POST','jobs',data=rows,prefer='resolution=ignore-duplicates,return=minimal')
     return new
+
+def fill_calendar(db,settings,start=None):
+    """Automatic calendar: every ready source gets the next free (random) slot on a connected channel."""
+    if not settings.get('auto_calendar',True) and start is None: return 0
+    jobs=db.all('jobs'); room=calendar_capacity(jobs)
+    rows=calendar([s for s in db.all('sources',{'rights':'eq.true'}) if ready_source(s)],jobs,start or now().astimezone(ZoneInfo(settings['timezone'])).date().isoformat(),settings)[:room] if room else []
+    if rows: db.req('POST','jobs',data=rows,prefer='resolution=ignore-duplicates,return=minimal')
+    return len(rows)
 
 def channel_dp(settings,folder):
     """Channel avatar for the watermark/end card (official API); None keeps a neutral badge."""
@@ -105,6 +109,8 @@ def needs_render():
     try: discover_pins(db,settings)
     except Exception as e: log.warning('pins: %s',safe_error(e))
     settings=db.settings()
+    try: fill_calendar(db,settings)
+    except Exception as e: log.warning('calendar: %s',safe_error(e))
     if not settings.get('enabled'): return False
     if settings.get('force_day'): return True
     horizon=iso(now()+dt.timedelta(minutes=int(settings.get('lead_minutes',45))))
@@ -120,7 +126,7 @@ def housekeeping(db,settings):
     # Scheduled private videos publish independently on YouTube; reflect status after deadline.
     for j in db.all('jobs',{'status':'eq.scheduled','publish_at':'lte.'+iso(now())}):
         try:
-            rows=api('GET',YT+'videos',params={'part':'status','id':j['youtube_id']},headers={'Authorization':'Bearer '+access(db,'youtube')}).json()['items'];
+            rows=api('GET',YT+'videos',params={'part':'status','id':j['youtube_id']},headers={'Authorization':'Bearer '+access(db,ykey(db,j.get('target_channel')))}).json()['items'];
             if rows and rows[0]['status']['privacyStatus']=='public': db.update(j['id'],status='published',stage='done',error=None)
             elif parse(j['publish_at'])<now()-dt.timedelta(hours=2): db.update(j['id'],status='held',error='Not public after scheduled time; check YouTube Studio')
         except Exception as e: db.update(j['id'],error=safe_error(e))
@@ -152,14 +158,14 @@ def claim_and_render(db,settings,force_day=None):
             if keep_media:
                 if not tray.enabled(): raise ValueError('Enable B2 Media Tray or turn off generated-media archiving')
                 archive(id,j['attempts'],'audio',audio)
-            db.update(id,stage='director'); transcript=transcribe(audio); plan=director(transcript); db.update(id,stage='render',title=plan['title'],description=plan['description']); info=render(audio,transcript,plan,video,settings.get('handle','unseensachh'),channel_dp(settings,p)); db.update(id,history=[{**info,'hook':plan.get('hook','')}])
+            db.update(id,stage='director'); transcript=transcribe(audio); plan=director(transcript); db.update(id,stage='render',title=plan['title'],description=plan['description']); ch=j.get('target_channel') or settings['channel']; cinfo=next((c for c in channels_of(settings) if c['id']==ch),{}); info=render(audio,transcript,plan,video,cinfo.get('handle') or settings.get('handle','unseensachh'),channel_dp({'channel':ch},p)); db.update(id,history=[{**info,'hook':plan.get('hook','')}])
             if settings.get('canva'):
                 db.update(id,stage='canva'); final=p/'canva.mp4'; design=canva_export(db,video,final); check(final,video); db.update(id,history=[{'canva_design':design}])
             if original and audio_duration(final)+0.25<audio_duration(audio):
                 raise ValueError('Rendered video cut original audio; fix renderer before upload')
             if keep_media: archive(id,j['attempts'],'final',final)
             fresh=db.settings()
-            if not fresh.get('enabled') or fresh['channel']!=settings['channel']: raise ValueError('Paused or channel changed before upload')
+            if not fresh.get('enabled') or ch not in {c['id'] for c in channels_of(fresh) if c.get('on',True)}: raise ValueError('Paused or channel switched off before upload')
             youtube_upload(db,j,fresh,final,plan['title'],plan['description'])
         return {'status':'processing','job':id}
     except Exception as e:
@@ -170,14 +176,30 @@ def claim_and_render(db,settings,force_day=None):
 def dispatch(body,spawn):
     db=DB(); op=body.get('op'); settings=db.settings()
     if op=='state':
-        return {'settings':settings,'sources':db.all('sources',{'order':'published_at.asc.nullslast'}),'jobs':db.all('jobs',{'select':'id,source_id,publish_at,status,stage,attempts,youtube_id,title,description,error,history','order':'publish_at.asc'}),'connections':{p:bool(db.creds(p)) for p in ('youtube','canva')},'canva_ready':bool(os.getenv('CANVA_CLIENT_ID') and os.getenv('CANVA_TEMPLATE_ID')),'instant':(os.getenv('GITHUB_DISPATCH_TOKEN') or 'unset')!='unset','meta':bool(os.getenv('META_ACCESS_TOKEN'))}
+        return {'settings':settings,'sources':db.all('sources',{'order':'published_at.asc.nullslast'}),'jobs':db.all('jobs',{'select':'id,source_id,publish_at,status,stage,attempts,youtube_id,title,description,error,history','order':'publish_at.asc'}),'connections':{p:bool(db.creds(p)) for p in ('youtube','canva')},'channels':[c for c in channels_of(settings) if c.get('id')],'canva_ready':bool(os.getenv('CANVA_CLIENT_ID') and os.getenv('CANVA_TEMPLATE_ID')),'instant':(os.getenv('GITHUB_DISPATCH_TOKEN') or 'unset')!='unset','meta':bool(os.getenv('META_ACCESS_TOKEN'))}
     if op=='settings':
-        incoming=body['settings']; allowed={'daily','times','timezone','lead_minutes','canva','monthly_jobs','made_for_kids','synthetic','order','enabled','review','tray_cleanup','auto_calendar','audio_mode','keep_generated_media'}; settings.update({k:v for k,v in incoming.items() if k in allowed}); validate_settings(settings)
+        incoming=body['settings']; allowed={'daily','times','timezone','lead_minutes','canva','monthly_jobs','made_for_kids','synthetic','order','enabled','review','tray_cleanup','auto_calendar','audio_mode','keep_generated_media','random_times','window'}; settings.update({k:v for k,v in incoming.items() if k in allowed}); validate_settings(settings)
         if settings.get('audio_mode','original') not in ('original','enhanced'): raise ValueError('Invalid audio mode')
         if type(settings.get('keep_generated_media',False)) is not bool: raise ValueError('Invalid archive setting')
         if settings.get('enabled') and not db.creds('youtube'): raise ValueError('Connect YouTube first')
         if settings.get('canva') and not db.creds('canva'): raise ValueError('Connect Canva first')
-        db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True}
+        db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); fill_calendar(db,settings); return {'ok':True}
+    if op=='channel':
+        chans=[c for c in channels_of(settings) if c.get('id')]; c=next((x for x in chans if x['id']==body['id']),None)
+        if not c: raise ValueError('Channel not connected')
+        if body.get('remove'):
+            if c['id']==settings.get('channel') and len(chans)>1: raise ValueError('Main channel hatane se pehle doosre channels hatao')
+            chans.remove(c); db.req('DELETE','credentials',{'id':'eq.youtube:'+c['id']})
+            for j in db.all('jobs',{'target_channel':'eq.'+c['id'],'status':'in.(queued,retry)'}): db.req('DELETE','jobs',{'id':'eq.'+str(j['id'])})
+        else:
+            if 'daily' in body: c['daily']=int(body['daily'])
+            if 'on' in body: c['on']=bool(body['on'])
+        settings['channels']=chans; validate_settings(settings)
+        if 'daily' in body or body.get('remove'):
+            # Re-plan future queued slots for this channel with the new count.
+            for j in db.all('jobs',{'target_channel':'eq.'+c['id'],'status':'eq.queued','attempts':'eq.0'}): db.req('DELETE','jobs',{'id':'eq.'+str(j['id'])})
+        db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); n=fill_calendar(db,settings)
+        return {'ok':True,'message':f'Channel update ho gaya ✓ calendar: {n} slot'}
     if op=='import':
         if body.get('platform') not in ('youtube','instagram'): raise ValueError('Unsupported platform')
         rows=(youtube_import if body['platform']=='youtube' else instagram_import)(body['url']);
@@ -190,22 +212,19 @@ def dispatch(body,spawn):
         if path and (path.startswith('/') or '..' in path.split('/')): raise ValueError('Invalid storage path')
         db.req('PATCH','sources',{'id':'eq.'+s['id']},{'rights':True,**({'object_path':path} if path else {})}); return {'ok':True}
     if op=='calendar':
-        jobs=db.all('jobs'); room=calendar_capacity(jobs)
-        rows=calendar([s for s in db.all('sources') if ready_source(s)],jobs,body['start'],settings)[:room] if room else []
-        if rows: db.req('POST','jobs',data=rows,prefer='resolution=ignore-duplicates,return=minimal')
-        return {'count':len(rows)}
+        n=fill_calendar(db,settings,body['start']); return {'count':n,'message':f'Calendar update ✓ {n} naye slot'}
     if op=='reschedule':
         job=db.req('GET','jobs',{'id':'eq.'+str(int(body['id']))})[0]; when=parse(body['publish_at']); tz=ZoneInfo(settings['timezone']);
         if when<=now()+dt.timedelta(minutes=5): raise ValueError('Choose a future time')
         if job['status'] not in ('queued','retry','failed','scheduled','held'): raise ValueError('Cannot reschedule a running or published job')
-        peers=[j for j in db.all('jobs') if j['id']!=job['id'] and parse(j['publish_at']).astimezone(tz).date()==when.astimezone(tz).date()]
-        if len(peers)>=settings['daily'] or any(parse(j['publish_at'])==when for j in peers): raise ValueError('Daily limit or time collision')
+        ch=job.get('target_channel') or settings.get('channel'); lim=next((int(c.get('daily',1)) for c in channels_of(settings) if c['id']==ch),settings['daily'])
+        peers=[j for j in db.all('jobs') if j['id']!=job['id'] and (j.get('target_channel') or settings.get('channel'))==ch and parse(j['publish_at']).astimezone(tz).date()==when.astimezone(tz).date()]
+        if len(peers)>=lim or any(parse(j['publish_at'])==when for j in peers): raise ValueError('Daily limit or time collision')
         if job.get('upload_session'): raise ValueError('Resolve uncertain upload in YouTube Studio first')
         if job['attempts']>=3 and not job.get('youtube_id'): raise ValueError('Retry limit reached; review worker logs before manual reset')
         if job.get('youtube_id'):
-            if job.get('target_channel')!=settings.get('channel'): raise ValueError('Connected channel changed')
             if not settings.get('enabled'): raise ValueError('Enable scheduling first')
-            api('PUT',YT+'videos',params={'part':'status'},headers={'Authorization':'Bearer '+access(db,'youtube')},json={'id':job['youtube_id'],'status':{'privacyStatus':'private','publishAt':iso(when),'selfDeclaredMadeForKids':settings['made_for_kids'],'containsSyntheticMedia':settings['synthetic']}}); db.update(job['id'],publish_at=iso(when),status='scheduled',error=None)
+            api('PUT',YT+'videos',params={'part':'status'},headers={'Authorization':'Bearer '+access(db,ykey(db,ch))},json={'id':job['youtube_id'],'status':{'privacyStatus':'private','publishAt':iso(when),'selfDeclaredMadeForKids':settings['made_for_kids'],'containsSyntheticMedia':settings['synthetic']}}); db.update(job['id'],publish_at=iso(when),status='scheduled',error=None)
         else: db.update(job['id'],publish_at=iso(when),status='queued',retry_at=iso(now()),error=None)
         return {'ok':True}
     if op=='approve':
@@ -229,7 +248,11 @@ def dispatch(body,spawn):
             if is_generated(name): raise ValueError('Generated media cannot be registered as an original')
             rows.append({'id':tray.source_id(name),'platform':'tray','title':str(x.get('title') or name.rsplit('/',1)[-1])[:200],'url':'','object_path':'b2:'+name,'rights':True,'published_at':iso(base+dt.timedelta(seconds=i))})
         if rows: db.req('POST','sources',data=rows,prefer='resolution=ignore-duplicates,return=minimal')
-        return {'count':len(rows),'message':f'{len(rows)} file(s) added to library. Build calendar to schedule.'}
+        want={x['id'] for x in channels_of(settings) if x.get('id')}; pick=[str(x.get('channel') or '') for x in body.get('items') or []]
+        if any(c in want for c in pick):
+            settings.setdefault('assign',{}).update({r['id']:c for r,c in zip(rows,pick) if c in want}); db.req('PATCH','settings',{'id':'eq.1'},{'data':settings})
+        n=fill_calendar(db,settings,now().astimezone(ZoneInfo(settings['timezone'])).date().isoformat())
+        return {'count':len(rows),'message':f'{len(rows)} file add ✓ calendar mein {n} video lag gaye'}
     if op=='tray_bind':
         if body.get('rights') is not True: raise ValueError('Confirm media reuse permission')
         name=str(body.get('name','')); target=db.source(str(body['id']))
