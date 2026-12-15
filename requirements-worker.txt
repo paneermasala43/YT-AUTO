@@ -3,3 +3,5 @@ fastapi>=0.115,<1
 Pillow>=11,<13
 cryptography>=44,<48
 tzdata>=2024.1
+skia-python>=138
+numpy>=1.26

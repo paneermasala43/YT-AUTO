@@ -392,11 +392,12 @@ def ass(words, hook, labels, handle, end_at, total, font):
         if cur and (len(cur) >= 5 or sum(len(x[2])+1 for x in cur)+len(w[2]) > 26 or w[0]-cur[-1][1] > .6): groups.append(cur); cur = []
         cur.append(w)
     if cur: groups.append(cur)
-    for g in groups:
+    for gi, g in enumerate(groups):
+        nxt = groups[gi+1][0][0] if gi+1 < len(groups) else end_at
         for i, (a, b, _) in enumerate(g):
-            nb = g[i+1][0] if i+1 < len(g) else b+.15
+            nb = g[i+1][0] if i+1 < len(g) else min(b+.15, nxt)
             txt = ' '.join(('{\\c&H4EC1F2&}' if j == i else '{\\c&HFFFFFF&}' if j < i else '{\\c&HFFFFFF&\\alpha&H38&}')+_esc(x[2])+'{\\alpha&H00&}' for j, x in enumerate(g))
-            ev.append(f'Dialogue: 1,{_ts(a)},{_ts(min(nb, end_at))},Sub,,0,0,0,,{txt}')
+            ev.append(f'Dialogue: 1,{_ts(max(a, 2.85) if a < 2.85 and hook else a)},{_ts(min(nb, end_at))},Sub,,0,0,0,,{txt}')
     if hook:
         h = _esc(hook).split(); mid = (len(h)+1)//2
         ev.append(f'Dialogue: 2,{_ts(0.15)},{_ts(2.8)},Hook,,0,0,0,,{{\\pos(540,560)\\fad(150,250)\\c&H4EC1F2&}}{" ".join(h[:mid])}\\N{{\\c&HFFFFFF&}}{" ".join(h[mid:])}')
