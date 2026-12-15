@@ -1,35 +1,147 @@
-const $=id=>document.getElementById(id);let state=null,tab=0,key='';const names=['1 · Source & Calendar','2 · AI Director','3 · Render','4 · Canva','5 · YouTube'];
-const el=(tag,txt,cls)=>{const x=document.createElement(tag);if(txt!==undefined)x.textContent=txt;if(cls)x.className=cls;return x};
-const add=(parent,...children)=>{parent.append(...children);return parent};const card=(title)=>add(el('section',undefined,'card'),el('h3',title));const note=t=>el('p',t,'small');
-function field(label,type,value='',options){let input=el(type==='select'?'select':'input');if(type==='select'){for(const [v,t] of options){let o=el('option',t);o.value=v;input.append(o)}input.value=String(value)}else{input.type=type;if(type==='checkbox')input.checked=!!value;else input.value=value??''}let wrap=add(el('label'),el('span',label),input);return [wrap,input]}
-function button(t,fn,primary=false){let b=el('button',t,primary?'primary':'');b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){message(e.message,true)}finally{b.disabled=false}};return b}
-function message(t,error=false){$('notice').textContent=t;$('notice').className=error?'error':''}
-async function api(op,body={}){if(!key)throw Error('Unlock with admin key first');let r=await fetch('/api/proxy',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify({op,...body})});let d;try{d=await r.json()}catch{throw Error('Invalid server response')}if(!r.ok)throw Error(d.detail||d.error||'Request failed');return d}
-async function refresh(){state=await api('state');draw();message('Updated · '+(state.settings.enabled?'Autopilot active':'Autopilot paused'))}
-async function action(op,body){const r=await api(op,body);await refresh();message(r.message||('count'in r?`${r.count} records processed`:'Saved'));return r}
-function local(iso,tz){let p=new Intl.DateTimeFormat('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(iso));let m=Object.fromEntries(p.map(x=>[x.type,x.value]));return `${m.year}-${m.month}-${m.day}T${m.hour}:${m.minute}`}
-function toISO(value,tz){let guess=new Date(value+'Z');for(let i=0;i<3;i++){let rendered=new Date(local(guess.toISOString(),tz)+'Z');guess=new Date(+guess+(+new Date(value+'Z')-+rendered))}if(local(guess.toISOString(),tz)!==value)throw Error('Invalid local time');return guess.toISOString()}
-const gb=n=>(n/1024**3).toFixed(2)+' GB';
-function putFile(slot,file,onp){return new Promise((ok,bad)=>{let x=new XMLHttpRequest();x.open('POST',slot.url);x.setRequestHeader('Authorization',slot.token);x.setRequestHeader('X-Bz-File-Name',encodeURIComponent(slot.name));x.setRequestHeader('Content-Type','b2/x-auto');x.setRequestHeader('X-Bz-Content-Sha1','do_not_verify');x.upload.onprogress=e=>e.lengthComputable&&onp(e.loaded/e.total);x.onload=()=>x.status===200?ok():bad(Error('Upload failed: HTTP '+x.status));x.onerror=()=>bad(Error('Upload blocked (network/CORS)'));x.send(file)})}
-function pinsCard(p){let s=state.settings,c=card('📌 Pinned sources · auto-discovery');p.prepend(c);let [pw,plat]=field('Platform','select','instagram',[['instagram','Instagram profile'],['youtube','YouTube channel']]);let [hw,h]=field('Username / @handle / profile URL','text');let [aw,au]=field('Authorization','select','metadata',[['authorized','Authorized: mine / licensed (import media)'],['metadata','Reference only (metadata, topics)']]);
-add(c,add(el('div',undefined,'grid'),pw,hw,aw),add(el('div',undefined,'actions'),button('📌 Pin',()=>action('pin',{platform:plat.value,handle:h.value,auth:au.value}),true),button('Check all now',()=>action('pins_check',{}))),note('Pins are saved in the cloud and re-checked every 6 h. Authorized Instagram media is queued automatically and fetched when the cloud worker renders it. Reference pins keep titles/captions for topic discovery only. Instagram uses the official Meta API.'));
-let [mw,mode]=field('Narration audio','select',s.audio_mode||'original',[['original','Preserve original narration and pauses'],['enhanced','Enhanced / noise removal']]);mode.onchange=()=>action('settings',{settings:{audio_mode:mode.value}}).catch(e=>message(e.message,true));c.append(mw);let [gw,keep]=field('Archive generated MP3 and MP4 in cloud Media Tray','checkbox',s.keep_generated_media??false);keep.onchange=()=>action('settings',{settings:{keep_generated_media:keep.checked}}).catch(e=>message(e.message,true));c.append(gw,note('Optional archive uses existing B2 storage. Delete generated files from the tray when no longer needed.'));let [cw,ac]=field('Auto-add new authorized items to the calendar','checkbox',s.auto_calendar??true);ac.onchange=()=>action('settings',{settings:{auto_calendar:ac.checked}}).catch(e=>message(e.message,true));c.append(cw);
-for(let x of s.pins||[]){c.append(add(el('div',undefined,'row'),el('strong',(x.platform==='instagram'?'📸 @':'▶ ')+x.handle),el('span',' '+(x.auth==='authorized'?'authorized':'reference'),'pill'),el('p',(x.status||'')+(x.checked?' · '+local(x.checked,s.timezone):''),'small'),button('Unpin',()=>action('unpin',{platform:x.platform,handle:x.handle}))))}}
-async function trayCard(p){let c=card('🗂️ Media Tray · cloud 10 GB');p.prepend(c);let info=note('Loading tray…');c.append(info);let t;try{t=await api('tray')}catch(e){info.textContent=e.message;return}
-if(!t.configured){info.textContent='Tray not set up yet (Backblaze B2 keys missing).';return}
-let pct=Math.min(100,t.used/t.limit*100);info.textContent=`${gb(t.used)} / ${gb(t.limit)} used · ${t.files.length} file(s). Files upload straight to the cloud — nothing stays on your device.`;let bar=el('div',undefined,'bar');let fill=el('span');fill.style.width=pct+'%';bar.append(fill);
-let drop=el('label',undefined,'drop');let input=el('input');input.type='file';input.multiple=true;input.accept='audio/*,video/*,.mp3,.m4a,.wav,.aac,.ogg,.mp4,.mov,.webm';let dl=el('span','⬆ Audio/video yahan drop karo ya click karo (max 180 MB each, 50 at once)');add(drop,input,dl);
-let picked=[];const show=()=>dl.textContent=picked.length?picked.length+' file(s) ready: '+picked.map(f=>f.name).join(', ').slice(0,160):dl.textContent;input.onchange=()=>{picked=[...input.files];show()};drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};drop.ondragleave=()=>drop.classList.remove('over');drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');picked=[...e.dataTransfer.files];show()};
-let [rw,rights]=field('Ye media mera hai ya mere paas iski permission/license hai','checkbox',false);let prog=note('');
-let up=button('Upload to tray',async()=>{if(!picked.length)throw Error('Choose files first');if(!rights.checked)throw Error('Rights confirmation required');let {slots}=await api('tray_slots',{files:picked.map(f=>({name:f.name,size:f.size}))});for(let i=0;i<picked.length;i++){await putFile(slots[i],picked[i],r=>prog.textContent=`Uploading ${i+1}/${picked.length}: ${Math.round(r*100)}%`)}prog.textContent='Upload complete';await action('tray_add',{rights:true,items:slots.map((s,i)=>({name:s.name,title:picked[i].name.replace(/\.[^.]+$/,'')}))})},true);
-let [cw,clean]=field('Auto-delete from tray after the video is on YouTube (keeps space free)','checkbox',state.settings.tray_cleanup??true);clean.onchange=()=>action('settings',{settings:{tray_cleanup:clean.checked}}).catch(e=>message(e.message,true));
-let [lw,links]=field('Or paste direct media file URLs (https, one per line, max 10)','text');add(c,bar,drop,rw,up,prog,lw,button('Import URLs to tray',()=>{if(!rights.checked)throw Error('Rights confirmation required');return action('tray_import_url',{urls:links.value,rights:true})}),cw);let list=el('div');let targets=state.sources.filter(x=>x.platform==='youtube'||x.platform==='instagram');let [bw,bind]=field('Link a tray original to a discovered video','select','',[['','Choose source'],...targets.map(x=>[x.id,(x.title||x.id).slice(0,100)])]);c.append(bw);for(let f of t.files.slice().reverse()){list.append(add(el('div',undefined,'row'),el('span',f.name.replace(/^tray\/[0-9-]+-[0-9a-f]{6}-/,'')+' · '+(f.size/1048576).toFixed(1)+' MB'),button('▶ Preview',async()=>{let {url}=await api('tray_link',{name:f.name});let v=el(/\.(mp4|mov|webm)$/i.test(f.name)?'video':'audio');v.controls=true;v.src=url;v.style.maxWidth='100%';v.style.maxHeight='320px';list.prepend(v);v.play().catch(()=>{})}),button('Link to source',()=>{if(f.name.startsWith('tray/generated/'))throw Error('Generated outputs cannot be linked as originals');if(!bind.value||!rights.checked)throw Error('Choose a discovered video and confirm permission');return action('tray_bind',{id:bind.value,name:f.name,rights:true})}),button('Delete',()=>{if(!confirm('Delete this file from the cloud tray permanently?'))return;return action('tray_delete',{name:f.name})})))}c.append(list)}
-function draw(){const nav=$('tabs');nav.replaceChildren();names.forEach((n,i)=>{let b=button(n,()=>{tab=i;draw()});if(tab===i)b.classList.add('active');nav.append(b)});const p=$('panel');p.replaceChildren();if(!state)return;let s=state.settings;const sources=new Map(state.sources.map(x=>[x.id,x]));
-if(tab===0){trayCard(p).then(()=>pinsCard(p));let c=card('Import source');let [pw,platform]=field('Platform','select','instagram',[['instagram','Instagram authorized professional account'],['youtube','YouTube channel / short']]);let [uw,url]=field('Profile, channel or video URL','url');add(c,add(el('div',undefined,'grid'),pw,uw),button('Import links',()=>action('import',{platform:platform.value,url:url.value}),true),note('YouTube imports metadata for videos ≤3 minutes; the API cannot distinguish all Shorts or download original media. Instagram supports your authorized account.'));p.append(c);
-let cal=card('Calendar settings');let [dw,daily]=field('Videos per day','select',s.daily,[[1,'1'],[2,'2'],[3,'3']]);let [ow,order]=field('Order','select',s.order,[['oldest','Oldest first'],['newest','Newest first']]);let [zw,zone]=field('Timezone','text',s.timezone);let [sw,start]=field('Start date','date',local(new Date().toISOString(),s.timezone).slice(0,10));let timeBox=el('div',undefined,'grid'),times=[];function showTimes(){timeBox.replaceChildren();times=[];for(let i=0;i<Number(daily.value);i++){let [w,v]=field('Short '+(i+1),'time',s.times[i]||['09:00','14:00','20:00'][i]);timeBox.append(w);times.push(v)}}daily.onchange=showTimes;showTimes();const settings=()=>({daily:Number(daily.value),order:order.value,timezone:zone.value,times:times.map(x=>x.value)});add(cal,add(el('div',undefined,'grid'),dw,ow,zw,sw),timeBox,add(el('div',undefined,'actions'),button('Save defaults',()=>action('settings',{settings:settings()})),button('Build calendar',async()=>{await api('settings',{settings:settings()});await action('calendar',{start:start.value})},true)),note('Existing slots stay unchanged; edit each date below.'));p.append(cal);
-let src=card(`Source library · ${state.sources.length}`);for(let x of state.sources){let row=el('div',undefined,'row');if(x.platform==='tray'){src.append(add(el('div',undefined,'row'),el('strong','🗂️ '+(x.title||x.id)),el('span',x.object_path?' in tray':' used & removed from tray','pill')));continue}let a=el('a',x.title||x.id);a.href=x.url;a.target='_blank';a.rel='noopener noreferrer';let [w,path]=field('Private originals bucket path (required for YouTube)','text',x.object_path||'');let [rw,rights]=field('I own or have permission to reuse this media','checkbox',x.rights);add(row,a,add(el('div',undefined,'grid'),w,rw),button(x.rights?'Update source':'Confirm rights & file',()=>{if(!rights.checked)throw Error('Rights confirmation required');return action('rights',{id:x.id,rights:true,object_path:path.value})}));src.append(row)}p.append(src);
-let dates=new Map();for(let j of state.jobs){let day=local(j.publish_at,s.timezone).slice(0,10);if(!dates.has(day))dates.set(day,[]);dates.get(day).push(j)}for(let [day,jobs] of dates){let c=card(day);c.append(button('▶ Render this day next',()=>action('run_day',{day}),true));for(let j of jobs){let [w,t]=field('Publish time','datetime-local',local(j.publish_at,s.timezone));let r=add(el('div',undefined,'row'),el('strong',sources.get(j.source_id)?.title||j.source_id),el('span',' '+j.status,'pill'),w,button('Reschedule',()=>action('reschedule',{id:j.id,publish_at:toISO(t.value,s.timezone)})));if(j.error)r.append(el('p',j.error,'error'));if(j.status==='review'){if(j.youtube_id){let a=el('a','Preview private video');a.href='https://studio.youtube.com/video/'+encodeURIComponent(j.youtube_id)+'/edit';a.target='_blank';a.rel='noopener noreferrer';r.append(a)}r.append(button('Approve & schedule',()=>action('approve',{id:j.id}),true))}c.append(r)}p.append(c)}
-}else if(tab===1||tab===2){let c=card(tab===1?'AI Director · Gemini':'Cloud Render · FFmpeg');c.append(note(tab===1?'Transcription, scene plan, hook, titles and hashtags run automatically.':'1080 × 1920 H.264/AAC. Original procedural illustrations and camera motion; not the reference renderer.'));for(let j of state.jobs){let r=add(el('div',undefined,'row'),el('strong',j.title||sources.get(j.source_id)?.title||j.source_id),el('p',`${j.status} · ${j.stage} · attempt ${j.attempts}`));if(j.description)r.append(note(j.description));if(j.error)r.append(el('p',j.error,'error'));c.append(r)}p.append(c)}
-else if(tab===3){let c=card('Canva export');let [w,enabled]=field('Enable optional Canva video export','checkbox',s.canva);add(c,note(state.connections.canva?'Account connected':'Account not connected'),button('Connect Canva',async()=>{let r=await api('connect',{provider:'canva'});location.assign(r.url)}),w,button('Save Canva setting',()=>action('settings',{settings:{canva:enabled.checked}})),note('Requires eligible Canva plan and a 9:16 brand template with a video field. Direct export works without Canva.'));p.append(c)}
-else{let c=card('YouTube publishing');let [ew,enabled]=field('Autopilot enabled','checkbox',s.enabled);let choices=[['','Choose explicitly'],['true','Yes'],['false','No']];let [kw,kids]=field('Made for kids?','select',s.made_for_kids??'',choices);let [aw,ai]=field('Requires altered/synthetic disclosure?','select',s.synthetic??'',choices);let [lw,lead]=field('Production lead time (minutes)','number',s.lead_minutes);let [mw,cap]=field('Monthly attempt cap','number',s.monthly_jobs);let [rw,review]=field('Approve each video before it is scheduled','checkbox',s.review);add(c,note(state.connections.youtube?'Connected: '+(s.channel_name||s.channel):'Not connected'),button('Connect YouTube',async()=>{let r=await api('connect',{provider:'youtube'});location.assign(r.url)}),add(el('div',undefined,'grid'),ew,rw,kw,aw,lw,mw),button('Save publishing settings',()=>action('settings',{settings:{enabled:enabled.checked,made_for_kids:kids.value===''?null:kids.value==='true',synthetic:ai.value===''?null:ai.value==='true',lead_minutes:Number(lead.value),monthly_jobs:Number(cap.value),review:review.checked}}),true),note('Pause stops new uploads, not existing YouTube schedules. Review already scheduled videos in YouTube Studio.'));p.append(c);let log=card('Publishing history');for(let j of state.jobs){let r=add(el('div',undefined,'row'),el('strong',j.title||sources.get(j.source_id)?.title||j.source_id),el('p',`${j.status} · ${local(j.publish_at,s.timezone)} ${s.timezone}`));if(j.youtube_id){let a=el('a',j.youtube_id);a.href='https://studio.youtube.com/video/'+encodeURIComponent(j.youtube_id)+'/edit';a.target='_blank';a.rel='noopener noreferrer';r.append(a)}if(j.error)r.append(el('p',j.error,'error'));if(j.status==='held'&&!j.youtube_id){let [w,id]=field('Existing private video ID (verify in Studio)','text');add(r,w,button('Reconcile',()=>action('reconcile',{id:j.id,youtube_id:id.value})))}log.append(r)}p.append(log)}}
-$('login').onclick=async()=>{key=$('key').value;$('key').value='';try{await refresh()}catch(e){message(e.message,true)}};$('logout').onclick=()=>{key='';state=null;draw();message('Locked')};$('refresh').onclick=()=>refresh().catch(e=>message(e.message,true));draw();
+// UNSEEN SACH Studio: 3-step flow (Source -> Scenes + AI -> Render + Publish), one-time unlock per device.
+const $ = (s, r = document) => r.querySelector(s);
+const h = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs || {})) { if (k.startsWith('on')) e[k] = v; else if (k === 'html') e.innerHTML = v; else if (v !== false && v != null) e.setAttribute(k, v === true ? '' : v); } for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : String(c)); return e; };
+let key = localStorage.getItem('us.key') || '', state = null, step = Number(localStorage.getItem('us.step') || 1), pick = null;
+
+// one-time device link: /#k=KEY stores the key and cleans the address bar
+if (location.hash.startsWith('#k=')) { key = decodeURIComponent(location.hash.slice(3)); localStorage.setItem('us.key', key); history.replaceState(null, '', location.pathname); }
+
+function note(t, bad = false) { const n = $('#notice'); n.textContent = t || ''; n.className = bad ? 'bad' : t ? 'ok' : ''; if (t && !bad) setTimeout(() => n.textContent === t && (n.textContent = '', n.className = ''), 4000); }
+async function api(op, body = {}) {
+  const r = await fetch('/api/proxy', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key }, body: JSON.stringify({ op, ...body }) });
+  if (r.status === 401 || r.status === 403) { localStorage.removeItem('us.key'); key = ''; gate(); throw Error('Key galat hai, dobara daalo'); }
+  let d; try { d = await r.json(); } catch { throw Error('Server se sahi jawab nahi aaya, thodi der baad try karo'); }
+  if (!r.ok) throw Error(d.detail || d.error || 'Kuch galat hua');
+  return d;
+}
+const btn = (label, fn, cls = '') => h('button', { class: cls, onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { const m = await fn(); if (m) note(m); } catch (err) { note(err.message, true); } finally { b.disabled = false; } } }, label);
+async function load() { state = await api('state'); render(); }
+async function act(op, body, msg) { const r = await api(op, body); await load(); return msg || r.message || 'Ho gaya ✓'; }
+
+// ------------------------------------------------------------------ helpers
+const tz = () => state.settings.timezone || 'Asia/Kolkata';
+const fmt = (iso) => new Intl.DateTimeFormat('en-IN', { timeZone: tz(), day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
+const dayOf = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: tz() }).format(new Date(iso));
+const STATUS = { queued: ['Line mein', 'q'], running: ['Ban raha hai…', 'run'], retry: ['Dobara try hoga', 'warn'], failed: ['Fail', 'bad'], held: ['Ruka hai', 'warn'],
+  review: ['Approval chahiye', 'rev'], processing: ['YouTube par (private)', 'ok'], scheduled: ['Scheduled', 'ok'], published: ['Live ✓', 'live'] };
+const pill = (s) => { const [t, c] = STATUS[s] || [s, 'q']; return h('span', { class: 'st ' + c }, t); };
+const srcOf = (id) => state.sources.find((s) => s.id === id) || {};
+const card = (title, ...kids) => h('section', { class: 'card' }, h('h3', {}, title), ...kids);
+function putFile(slot, file, onp) { return new Promise((ok, bad) => { const x = new XMLHttpRequest(); x.open('POST', slot.url); x.setRequestHeader('Authorization', slot.token); x.setRequestHeader('X-Bz-File-Name', encodeURIComponent(slot.name)); x.setRequestHeader('Content-Type', 'b2/x-auto'); x.setRequestHeader('X-Bz-Content-Sha1', 'do_not_verify'); x.upload.onprogress = (e) => e.lengthComputable && onp(e.loaded / e.total); x.onload = () => (x.status === 200 ? ok() : bad(Error('Upload fail: HTTP ' + x.status))); x.onerror = () => bad(Error('Upload ruk gaya (network)')); x.send(file); }); }
+
+// ------------------------------------------------------------------ step 1: source
+function linkKind(v) {
+  try { const u = new URL(v.startsWith('http') ? v : 'https://' + v); const host = u.hostname.replace(/^www\.|^m\./, ''); const path = u.pathname.split('/').filter(Boolean);
+    if (host === 'youtube.com' && path[0] && (path[0].startsWith('@') || path[0] === 'channel' || path[0] === 'c')) return 'youtube';
+    if (host === 'instagram.com' && path.length === 1) return 'instagram';
+    if (/youtube\.com|youtu\.be|instagram\.com|facebook\.com|tiktok\.com/.test(host)) return 'post';
+    return 'file'; } catch { return v.startsWith('@') ? 'youtube' : /^[\w.]+$/.test(v) ? 'instagram' : 'bad'; }
+}
+function stepSource() {
+  const s = state.settings, input = h('input', { placeholder: 'YouTube channel / Instagram page / audio-video file link' });
+  const own = h('input', { type: 'checkbox' }); const hint = h('small', { class: 'muted' }, 'Link daalo, baaki tool khud karega.');
+  input.oninput = () => { const k = linkKind(input.value.trim()); hint.textContent = { youtube: '▶ YouTube channel: pin hoga, naye videos khud aate rahenge', instagram: '📸 Instagram page: pin hoga', file: '⬇️ File link: seedha Media Tray mein jayegi', post: '⚠ Single post/reel link nahi chalta: channel/page ka link ya file daalo', bad: 'Link sahi nahi lag raha' }[k] || ''; };
+  const add = btn('➕ Add karo', async () => {
+    const v = input.value.trim(); const k = linkKind(v); if (!v) throw Error('Pehle link daalo');
+    if (k === 'youtube' || k === 'instagram') { await api('pin', { platform: k, handle: v, auth: own.checked ? 'authorized' : 'metadata' }); input.value = ''; await api('pins_check', {}).catch(() => {}); await load(); return 'Pin ho gaya ✓ videos list ho rahe hain'; }
+    if (k === 'file') { if (!own.checked) throw Error('Tick karo: ye media mera hai / permission hai'); const r = await act('tray_import_url', { urls: [v], rights: true }); input.value = ''; return r; }
+    throw Error('Ye link support nahi hai: channel/page link ya file link do');
+  }, 'primary');
+  const drop = h('label', { class: 'drop' }, h('b', {}, '⬆️ Audio / video yahan chhodo'), h('small', {}, 'MP3 · M4A · WAV · MP4 · max 180 MB · seedha cloud tray mein'), h('input', { type: 'file', multiple: true, accept: 'audio/*,video/*', hidden: true }));
+  const bar = h('div', { class: 'bar' }, h('i'));
+  const upload = async (files) => { if (!files.length) return; if (!own.checked) return note('Upload se pehle tick karo: ye media mera hai / permission hai', true);
+    try { const { slots } = await api('tray_slots', { files: [...files].map((f) => ({ name: f.name, size: f.size })) });
+      for (let i = 0; i < files.length; i++) await putFile(slots[i], files[i], (p) => (bar.firstChild.style.width = ((i + p) / files.length * 100) + '%'));
+      note(await act('tray_add', { rights: true, items: slots.map((x, i) => ({ name: x.name, title: files[i].name.replace(/\.[^.]+$/, '') })) })); } catch (e) { note(e.message, true); } finally { bar.firstChild.style.width = 0; } };
+  drop.querySelector('input').onchange = (e) => upload(e.target.files);
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); }; drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); upload(e.dataTransfer.files); };
+
+  const pins = (s.pins || []).map((p) => h('li', {}, h('span', {}, p.platform === 'youtube' ? '▶' : '📸'), h('div', {}, h('b', {}, p.handle.replace(/^https?:\/\/(www\.)?/, '')), h('small', { class: /⚠/.test(p.status || '') ? 'warnc' : 'muted' }, p.status || 'check pending')),
+    h('em', {}, p.auth === 'authorized' ? 'authorized' : 'reference'), btn('✕', () => act('unpin', { platform: p.platform, handle: p.handle }, 'Unpin ho gaya'), 'ghost sm')));
+
+  const ready = state.sources.filter((x) => x.rights && (x.object_path || x.platform === 'instagram')), ref = state.sources.length - ready.length;
+  const jobs = [...state.jobs].filter((j) => !['published'].includes(j.status)).sort((a, b) => a.publish_at.localeCompare(b.publish_at));
+  const days = {}; jobs.forEach((j) => (days[dayOf(j.publish_at)] ||= []).push(j));
+  const today = dayOf(new Date().toISOString());
+  const cal = Object.entries(days).slice(0, 40).map(([d, list]) => h('div', { class: 'day' }, h('div', { class: 'dhead' }, h('b', {}, new Date(d + 'T00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' })), btn('▶ Is din ke sab banao', () => act('run_day', { day: d }, 'Line mein lag gaya: agla cloud run (1 ghante ke andar) banayega'), 'ghost sm')),
+    list.map((j) => h('div', { class: 'job' }, h('time', {}, fmt(j.publish_at).split(', ').pop()), h('span', { class: 'jt' }, j.title || srcOf(j.source_id).title || 'Video #' + j.id), pill(j.status),
+      btn('Scenes →', () => { pick = j.id; go(2); }, 'ghost sm')))));
+  return [
+    card('🔗 1. Source add karo', h('div', { class: 'row' }, input, add), h('label', { class: 'check' }, own, ' Ye media mera hai ya owner ki permission hai (authorized)'), hint, drop, bar),
+    card('📌 Pinned channels / pages', pins.length ? h('ul', { class: 'pins' }, pins) : h('p', { class: 'muted' }, 'Abhi koi pin nahi. Upar channel ya page ka link daalo.'),
+      h('div', { class: 'row' }, btn('↻ Sab abhi check karo', () => act('pins_check', {}, 'Pins check ho gaye')), h('small', { class: 'muted' }, `${ready.length} video ready (authorized) · ${ref} sirf reference`))),
+    card('📅 Content Calendar', h('div', { class: 'row' }, h('small', { class: 'muted' }, `Roz ${s.daily} video · ${(s.times || []).join(', ')} · max 300 line mein`),
+      btn('📅 Calendar banao / update karo', () => act('calendar', { start: today }), 'primary')),
+      cal.length ? h('div', { class: 'cal' }, cal) : h('p', { class: 'muted' }, 'Calendar khaali hai. Authorized media add karke "Calendar banao" dabao.')),
+  ];
+}
+
+// ------------------------------------------------------------------ step 2: scenes + AI director (3D preview)
+function planOf(j) { return (j?.history || []).find((x) => x && x.plan3d)?.plan3d || null; }
+function stepScenes() {
+  const jobs = [...state.jobs].sort((a, b) => b.publish_at.localeCompare(a.publish_at));
+  if (!pick && jobs.length) pick = (jobs.find((j) => planOf(j)) || jobs[0]).id;
+  const j = jobs.find((x) => x.id === pick); const p = planOf(j);
+  const sel = h('select', { onchange: (e) => { pick = Number(e.target.value); render(); } }, jobs.map((x) => h('option', { value: x.id, selected: x.id === pick }, `#${x.id} · ${fmt(x.publish_at)} · ${(x.title || srcOf(x.source_id).title || '').slice(0, 40)}`)));
+  const src = '/studio3d/index.html?live' + (p ? '&plan=' + encodeURIComponent('data:application/json,' + JSON.stringify(p)) : '');
+  const shots = p ? h('table', { class: 'shots' }, h('tr', {}, h('th', {}, 'Time'), h('th', {}, '3D scene'), h('th', {}, 'Label')), p.shots.map((s) => h('tr', {}, h('td', {}, `${s.t0.toFixed(1)}–${s.t1.toFixed(1)}s`), h('td', {}, s.view), h('td', {}, s.label || '—'))))
+    : h('p', { class: 'muted' }, j ? 'Is video ka scene plan render ke time AI Director banayega. Abhi demo preview dikh raha hai.' : 'Abhi koi video nahi. Step 1 mein source add karo.');
+  const regen = j && btn('↻ Dobara banao', async () => { if (!confirm('Is video ko naye scenes ke saath dobara banayein?')) return; return act('regenerate', { id: j.id }); });
+  const now = j && btn('⚡ Abhi render karo', () => act('run_day', { day: dayOf(j.publish_at) }, 'Line mein lag gaya: agla cloud run (1 ghante ke andar) banayega'), 'primary');
+  return [h('div', { class: 'split' },
+    h('div', { class: 'phone' }, h('iframe', { src, title: '3D preview', loading: 'lazy' })),
+    h('div', {}, card('🎬 Video chuno', sel, j ? h('div', { class: 'meta' }, pill(j.status), h('b', {}, j.title || 'Title render ke baad aayega'), j.error ? h('small', { class: 'warnc' }, j.error) : null) : null),
+      card('🤖 AI Director plan', p?.hook ? h('p', { class: 'hook' }, '🪝 ' + p.hook) : null, shots, h('small', { class: 'muted' }, (j?.history || []).find((x) => x.renderer) ? `Renderer: ${(j.history.find((x) => x.renderer)).renderer.toUpperCase()}` : '3D: body · chest · heart · blood flow · orbit (aur scenes jud rahe hain)')),
+      j ? card('🎞️ Render', h('div', { class: 'row' }, now, regen), h('small', { class: 'muted' }, 'Rendering cloud mein hoti hai (GitHub Actions, free). Phone band kar sakte ho.')) : null))];
+}
+
+// ------------------------------------------------------------------ step 3: render + publish (results board + autopilot)
+function stepPublish() {
+  const s = state.settings;
+  const tog = (label, k, extra = {}) => { const i = h('input', { type: 'checkbox', checked: !!s[k] }); i.onchange = async () => { try { note(await act('settings', { settings: { ...extra, [k]: i.checked } }, label + (i.checked ? ' ON' : ' OFF'))); } catch (e) { i.checked = !i.checked; note(e.message, true); } }; return h('label', { class: 'check' }, i, ' ' + label); };
+  const yt = state.connections.youtube;
+  const jobs = [...state.jobs].sort((a, b) => b.id - a.id);
+  const board = jobs.map((j) => h('div', { class: 'res' }, h('span', { class: 'num' }, j.id), h('div', { class: 'grow' },
+    h('b', {}, j.title || srcOf(j.source_id).title || 'Video #' + j.id), h('small', { class: 'muted' }, fmt(j.publish_at) + (j.stage ? ' · ' + j.stage : '')), j.error ? h('small', { class: 'warnc' }, j.error) : null),
+    pill(j.status), j.youtube_id ? h('a', { href: 'https://youtu.be/' + j.youtube_id, target: '_blank', rel: 'noopener', class: 'btnlink' }, '▶ Dekho') : null,
+    j.status === 'review' ? btn('✔ Approve', () => act('approve', { id: j.id }), 'primary sm') : null));
+  const devLink = btn('📱 Is device ko link karo', async () => { const url = location.origin + '/#k=' + encodeURIComponent(key); await navigator.clipboard.writeText(url).catch(() => prompt('Ye link copy karo:', url)); return 'Link copy ho gaya: phone par kholo, key nahi poochega. Ise kisi ko mat bhejna.'; }, 'ghost');
+  return [
+    card('🚦 Autopilot', h('div', { class: 'grid2' }, tog('Autopilot chalu (roz videos banenge)', 'enabled'), tog('Review mode: pehle private, approve ke baad public', 'review'), tog('Canva branding (agar connected)', 'canva'), tog('Auto calendar (pins se naye videos)', 'auto_calendar')),
+      h('div', { class: 'row' }, s.enabled ? btn('⛔ EMERGENCY PAUSE', () => act('settings', { settings: { enabled: false } }, 'Sab ruk gaya. Koi upload nahi hoga.'), 'danger') : null,
+        yt ? h('span', { class: 'st ok' }, '✓ YouTube: ' + (s.channel_name || 'connected')) : btn('YouTube connect karo', async () => { location.href = (await api('connect', { provider: 'youtube' })).url; }, 'primary'),
+        state.connections.canva ? h('span', { class: 'st ok' }, '✓ Canva') : btn('Canva connect karo', async () => { location.href = (await api('connect', { provider: 'canva' })).url; }, 'ghost'), devLink)),
+    card('🎬 Final videos', board.length ? h('div', { class: 'board' }, board) : h('p', { class: 'muted' }, 'Abhi koi video nahi bana.')),
+  ];
+}
+
+// ------------------------------------------------------------------ media tray drawer
+async function openTray() {
+  const t = $('#tray'); t.hidden = !t.hidden; if (t.hidden) return;
+  t.replaceChildren(h('h3', {}, '🗂️ Media Tray'), h('p', { class: 'muted' }, 'Load ho raha hai…'));
+  try { const d = await api('tray'); const pct = (d.used / d.limit * 100);
+    t.replaceChildren(h('div', { class: 'trayhead' }, h('h3', {}, '🗂️ Media Tray'), h('button', { class: 'ghost sm', onclick: () => (t.hidden = true) }, '✕')),
+      h('div', { class: 'bar' }, h('i', { style: `width:${Math.max(1, pct)}%` })), h('small', { class: 'muted' }, `${(d.used / 1e9).toFixed(2)} GB / ${(d.limit / 1e9).toFixed(0)} GB · cloud mein, device par kuch nahi`),
+      h('ul', { class: 'files' }, d.files.map((f) => { const slot = h('div'); return h('li', {}, h('span', { class: 'grow' }, f.name.replace(/^tray\/\d+-\d+-\w+-/, '')), h('small', { class: 'muted' }, (f.size / 1e6).toFixed(1) + ' MB'),
+        btn('▶', async () => { const { url } = await api('tray_link', { name: f.name }); slot.replaceChildren(h(/\.mp4$/i.test(f.name) ? 'video' : 'audio', { src: url, controls: true, autoplay: true })); }, 'ghost sm'),
+        btn('🗑', async () => { if (!confirm('Delete karein?')) return; await api('tray_delete', { name: f.name }); t.hidden = true; await openTray(); return 'Delete ho gaya'; }, 'ghost sm'), slot); })));
+  } catch (e) { t.replaceChildren(h('p', { class: 'warnc' }, e.message)); }
+}
+
+// ------------------------------------------------------------------ shell
+function go(n) { step = n; localStorage.setItem('us.step', n); render(); scrollTo(0, 0); }
+function render() {
+  document.querySelectorAll('#steps button').forEach((b) => b.classList.toggle('on', Number(b.dataset.step) === step));
+  const s = state.settings, p = $('#pilot'); p.textContent = s.enabled ? '● Autopilot ON' : '❚❚ Paused'; p.className = 'pill ' + (s.enabled ? 'on' : 'off');
+  $('#view').replaceChildren(...(step === 1 ? stepSource() : step === 2 ? stepScenes() : stepPublish()),
+    h('div', { class: 'nextbar' }, step > 1 ? h('button', { class: 'ghost', onclick: () => go(step - 1) }, '← Peeche') : h('span'), step < 3 ? h('button', { class: 'primary', onclick: () => go(step + 1) }, 'Aage →') : h('span')));
+}
+function gate() { $('#gate').hidden = false; $('#gatekey').focus(); }
+$('#gate form').onsubmit = async (e) => { e.preventDefault(); key = $('#gatekey').value.trim(); localStorage.setItem('us.key', key); try { await load(); $('#gate').hidden = true; } catch (err) { note(err.message, true); } };
+document.querySelectorAll('#steps button').forEach((b) => (b.onclick = () => go(Number(b.dataset.step))));
+$('#trayBtn').onclick = openTray;
+$('#theme').onclick = () => localStorage.setItem('us.theme', document.documentElement.classList.toggle('light') ? 'light' : 'dark');
+$('#pilot').onclick = async () => { const on = !state.settings.enabled; if (on && !confirm('Autopilot chalu karein? Review mode ON hai to videos pehle private jayenge.')) return; try { note(await act('settings', { settings: { enabled: on } }, on ? 'Autopilot ON' : 'Autopilot paused')); } catch (e) { note(e.message, true); } };
+if (key) load().catch((e) => note(e.message, true)); else gate();
+setInterval(() => key && !document.hidden && load().catch(() => {}), 60000);

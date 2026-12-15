@@ -42,9 +42,10 @@ def render(audio,transcript,plan,output,branding='unseensachh',dp=None):
     from . import science, studio3d
     d=float(probe(audio)['format']['duration'])
     if os.getenv('RENDER_MODE','3d')=='3d' and studio3d.supported(plan,transcript['segments']):
-        try: studio3d.render(audio,transcript,plan,output,handle=branding,dp=dp,duration=d); check(output); return '3d'
+        try: p3=studio3d.render(audio,transcript,plan,output,handle=branding,dp=dp,duration=d); check(output); return {'renderer':'3d','plan3d':p3}
         except Exception as e: print('3D render failed, using 2D fallback:',str(e)[-300:],flush=True)
-    science.render(audio,transcript,plan,output,handle=branding,dp=dp,duration=d); check(output); return '2d'
+    science.render(audio,transcript,plan,output,handle=branding,dp=dp,duration=d); check(output)
+    return {'renderer':'2d','plan3d':studio3d.build(transcript,plan,min(174.5,d),branding)}
 
 def check(path,reference=None):
     p=probe(path); v=next((s for s in p['streams'] if s['codec_type']=='video'),None); a=next((s for s in p['streams'] if s['codec_type']=='audio'),None); duration=float(p['format']['duration']);

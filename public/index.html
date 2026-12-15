@@ -1,1 +1,39 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shorts Autopilot</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head><body><main><header><div><p class="eyebrow">YOUTUBE ONLY • CLOUD WORKER</p><h1>Shorts Autopilot</h1><p>Source se schedule tak.</p></div><button id="refresh">Refresh</button></header><section class="auth"><label>Dashboard admin key <input id="key" type="password" autocomplete="current-password"></label><button id="login">Unlock</button><button id="logout">Lock</button></section><p id="notice" role="status" aria-live="polite">Unlock to connect to your worker.</p><nav id="tabs" aria-label="Production stages"></nav><section id="panel"></section></main></body></html>
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UNSEEN SACH Studio</title>
+<link rel="stylesheet" href="/style.css">
+<script>if(localStorage.getItem('us.theme')==='light')document.documentElement.classList.add('light')</script>
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="dp">US</span><div><b>UNSEEN SACH</b><small>Science Shorts Studio</small></div></div>
+  <nav id="steps">
+    <button data-step="1"><i>1</i>Source</button>
+    <button data-step="2"><i>2</i>Scenes + AI</button>
+    <button data-step="3"><i>3</i>Render + Publish</button>
+  </nav>
+  <div class="tools">
+    <button id="trayBtn" class="ghost">🗂️ Media Tray</button>
+    <button id="pilot" class="pill">…</button>
+    <button id="theme" class="ghost" title="Light / dark">◐</button>
+  </div>
+</header>
+<p id="notice" role="status" aria-live="polite"></p>
+<main id="view"></main>
+<aside id="tray" hidden></aside>
+<div id="gate" hidden>
+  <form class="card gatecard">
+    <h2>Pehli baar is device par</h2>
+    <p>Apni studio key ek baar daalo. Ye device yaad rakhega, dobara nahi poochega.</p>
+    <input id="gatekey" type="password" autocomplete="current-password" placeholder="Studio key" required>
+    <button class="primary">Studio kholo</button>
+    <small>Tip: Step 3 mein "Is device ko link karo" se ek link milega. Use phone par kholo, key bhi nahi daalni padegi.</small>
+  </form>
+</div>
+<footer>made in INDIA · UNSEEN SACH</footer>
+</body>
+</html>

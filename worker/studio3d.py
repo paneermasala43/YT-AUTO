@@ -44,4 +44,5 @@ def render(audio, transcript, plan, output, handle='unseensachh', dp=None, durat
                '--workers', os.getenv('STUDIO3D_WORKERS', '4'), '--crf', '20']
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=int(os.getenv('STUDIO3D_TIMEOUT', '2400')))
         if r.returncode != 0: raise ValueError('3D render failed: '+(r.stderr or r.stdout)[-400:])
+        p['dp'] = None; return p
     finally: shutil.rmtree(folder, ignore_errors=True)

@@ -135,7 +135,7 @@ def claim_and_render(db,settings,force_day=None):
             if keep_media:
                 if not tray.enabled(): raise ValueError('Enable B2 Media Tray or turn off generated-media archiving')
                 archive(id,j['attempts'],'audio',audio)
-            db.update(id,stage='director'); transcript=transcribe(audio); plan=director(transcript); db.update(id,stage='render',title=plan['title'],description=plan['description']); render(audio,transcript,plan,video,settings.get('handle','unseensachh'),channel_dp(settings,p))
+            db.update(id,stage='director'); transcript=transcribe(audio); plan=director(transcript); db.update(id,stage='render',title=plan['title'],description=plan['description']); info=render(audio,transcript,plan,video,settings.get('handle','unseensachh'),channel_dp(settings,p)); db.update(id,history=[{**info,'hook':plan.get('hook','')}])
             if settings.get('canva'):
                 db.update(id,stage='canva'); final=p/'canva.mp4'; design=canva_export(db,video,final); check(final,video); db.update(id,history=[{'canva_design':design}])
             if original and audio_duration(final)+0.25<audio_duration(audio):
@@ -253,6 +253,13 @@ def dispatch(body,spawn):
             except Exception as e: errs.append(safe_error(e))
         return {'count':done,'message':f'{done} imported'+(' · '+errs[0] if errs else '')}
     if op=='tray_link': return {'url':tray.link(str(body.get('name','')))}
+    if op=='regenerate':
+        j=db.req('GET','jobs',{'id':'eq.'+str(int(body['id']))})[0]
+        if j.get('youtube_id') or j.get('upload_session'): raise ValueError('Ye video YouTube par ja chuka hai: pehle YouTube Studio se delete karo')
+        if j['status']=='running': raise ValueError('Abhi ban raha hai, thoda ruko')
+        db.update(j['id'],status='queued',stage='calendar',attempts=0,retry_at=iso(now()),error=None,history=[])
+        settings['force_day']=parse(j['publish_at']).astimezone(ZoneInfo(settings['timezone'])).date().isoformat(); db.req('PATCH','settings',{'id':'eq.1'},{'data':settings})
+        return {'ok':True,'message':'Dobara line mein: agla cloud run naye scenes ke saath banayega'}
     if op=='connect': return {'url':oauth_start(db,body['provider'])}
     if op=='run_day':
         day=dt.date.fromisoformat(body['day']).isoformat(); settings['force_day']=day; db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True,'message':'Queued: the next hourly cloud run renders this day first.'}
@@ -283,6 +290,12 @@ def make_api(spawn=None):
     def static(name:str):
         if name not in ('app.js','style.css','privacy.html'): raise HTTPException(404)
         return FileResponse(PUBLIC/name,headers=sec)
+    S3D=Path(os.getenv('STUDIO3D_DIR','/root/studio3d')).resolve()
+    @app.get('/studio3d/{path:path}')
+    def studio(path:str):
+        f=(S3D/path).resolve()
+        if S3D not in f.parents or 'plans' in f.parts or not f.is_file(): raise HTTPException(404)
+        return FileResponse(f,headers={'X-Content-Type-Options':'nosniff','Cache-Control':'public, max-age=3600'})
     @app.get('/oauth/{provider}')
     def callback(provider:str,state:str='',code:str='',error:str=''):
         if provider not in ('youtube','canva') or error or not state or not code: return PlainTextResponse('Authorization cancelled or invalid.',status_code=400)
