@@ -23,7 +23,24 @@ def tick(force_day=None):
         force_day=settings.pop('force_day'); db.req('PATCH','settings',{'id':'eq.1'},{'data':settings})
     housekeeping(db,settings)
     if not settings.get('enabled'): return {'status':'paused'}
-    return claim_and_render(db,settings,force_day)
+    import time; t0=time.time(); runs=[]
+    # "Is din ke sab banao": keep rendering the day's due jobs in one cloud run (bounded by time and count).
+    for _ in range(int(os.getenv('MAX_PER_RUN','3'))):
+        r=claim_and_render(db,settings,force_day); runs.append(r)
+        if r.get('status')=='idle' or time.time()-t0>int(os.getenv('RUN_BUDGET_S','3600')): break
+        settings=db.settings()
+        if not settings.get('enabled'): break
+    return runs[0] if len(runs)==1 else {'status':'batch','runs':runs}
+
+def dispatch():
+    """Start the GitHub Actions render now (instead of waiting for the hourly cron). Needs GITHUB_DISPATCH_TOKEN."""
+    tok=(os.getenv('GITHUB_DISPATCH_TOKEN') or '').split()
+    if not tok or tok[0]=='unset': return False
+    repo=os.getenv('GITHUB_REPO','paneermasala43/YT-AUTO')
+    try: api('POST',f'https://api.github.com/repos/{repo}/actions/workflows/autopilot.yml/dispatches',headers={'Authorization':'Bearer '+tok[0],'Accept':'application/vnd.github+json'},json={'ref':'main'}); return True
+    except Exception as e: log.warning('dispatch: %s',safe_error(e)); return False
+NOW_MSG='Cloud render shuru ho gaya ✓ 10-40 min mein videos Step 3 mein dikhenge'
+LATER_MSG='Line mein lag gaya: agla cloud run (1 ghante ke andar) banayega'
 
 def _pin_key(platform,handle):
     try: handle,_=canonical_pin(platform,handle)
@@ -153,7 +170,7 @@ def claim_and_render(db,settings,force_day=None):
 def dispatch(body,spawn):
     db=DB(); op=body.get('op'); settings=db.settings()
     if op=='state':
-        return {'settings':settings,'sources':db.all('sources',{'order':'published_at.asc.nullslast'}),'jobs':db.all('jobs',{'select':'id,source_id,publish_at,status,stage,attempts,youtube_id,title,description,error,history','order':'publish_at.asc'}),'connections':{p:bool(db.creds(p)) for p in ('youtube','canva')}}
+        return {'settings':settings,'sources':db.all('sources',{'order':'published_at.asc.nullslast'}),'jobs':db.all('jobs',{'select':'id,source_id,publish_at,status,stage,attempts,youtube_id,title,description,error,history','order':'publish_at.asc'}),'connections':{p:bool(db.creds(p)) for p in ('youtube','canva')},'canva_ready':bool(os.getenv('CANVA_CLIENT_ID') and os.getenv('CANVA_TEMPLATE_ID')),'instant':(os.getenv('GITHUB_DISPATCH_TOKEN') or 'unset')!='unset','meta':bool(os.getenv('META_ACCESS_TOKEN'))}
     if op=='settings':
         incoming=body['settings']; allowed={'daily','times','timezone','lead_minutes','canva','monthly_jobs','made_for_kids','synthetic','order','enabled','review','tray_cleanup','auto_calendar','audio_mode','keep_generated_media'}; settings.update({k:v for k,v in incoming.items() if k in allowed}); validate_settings(settings)
         if settings.get('audio_mode','original') not in ('original','enhanced'): raise ValueError('Invalid audio mode')
@@ -253,16 +270,20 @@ def dispatch(body,spawn):
             except Exception as e: errs.append(safe_error(e))
         return {'count':done,'message':f'{done} imported'+(' · '+errs[0] if errs else '')}
     if op=='tray_link': return {'url':tray.link(str(body.get('name','')))}
+    if op=='final_link':
+        pre=f"tray/generated/{int(body['id'])}/"; fs=sorted((f for f in tray.files() if f['name'].startswith(pre) and '-final-' in f['name']),key=lambda f:f['uploaded'])
+        if not fs: raise ValueError('Final video tray mein nahi hai: Step 5 mein "Final video tray mein rakho" ON karo')
+        return {'url':tray.link(fs[-1]['name']),'name':fs[-1]['name']}
     if op=='regenerate':
         j=db.req('GET','jobs',{'id':'eq.'+str(int(body['id']))})[0]
         if j.get('youtube_id') or j.get('upload_session'): raise ValueError('Ye video YouTube par ja chuka hai: pehle YouTube Studio se delete karo')
         if j['status']=='running': raise ValueError('Abhi ban raha hai, thoda ruko')
         db.update(j['id'],status='queued',stage='calendar',attempts=0,retry_at=iso(now()),error=None,history=[])
         settings['force_day']=parse(j['publish_at']).astimezone(ZoneInfo(settings['timezone'])).date().isoformat(); db.req('PATCH','settings',{'id':'eq.1'},{'data':settings})
-        return {'ok':True,'message':'Dobara line mein: agla cloud run naye scenes ke saath banayega'}
+        return {'ok':True,'message':NOW_MSG if dispatch() else LATER_MSG}
     if op=='connect': return {'url':oauth_start(db,body['provider'])}
     if op=='run_day':
-        day=dt.date.fromisoformat(body['day']).isoformat(); settings['force_day']=day; db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True,'message':'Queued: the next hourly cloud run renders this day first.'}
+        day=dt.date.fromisoformat(body['day']).isoformat(); settings['force_day']=day; db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True,'message':NOW_MSG if dispatch() else LATER_MSG}
     if op=='reconcile':
         j=db.req('GET','jobs',{'id':'eq.'+str(int(body['id']))})[0]; vid=body['youtube_id'];
         if j['status']!='held' or not re.fullmatch(r'[A-Za-z0-9_-]{11}',vid): raise ValueError('Only held job and valid YouTube video ID')
