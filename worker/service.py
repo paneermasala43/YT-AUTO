@@ -20,6 +20,8 @@ def safe_error(e):
 def tick(force_day=None):
     db=DB(); settings=db.settings();
     if force_day is None and settings.get('force_day'):
+        # Another run is still rendering: keep the "make this day" request for the next run.
+        if db.all('jobs',{'status':'eq.running','select':'id','limit':'1'}): return {'status':'busy'}
         force_day=settings.pop('force_day'); db.req('PATCH','settings',{'id':'eq.1'},{'data':settings})
     housekeeping(db,settings)
     if not settings.get('enabled'): return {'status':'paused'}
@@ -30,6 +32,8 @@ def tick(force_day=None):
         if r.get('status')=='idle' or time.time()-t0>int(os.getenv('RUN_BUDGET_S','3600')): break
         settings=db.settings()
         if not settings.get('enabled'): break
+        if settings.get('force_day') and settings['force_day']!=force_day:
+            force_day=settings.pop('force_day'); db.req('PATCH','settings',{'id':'eq.1'},{'data':settings})
     return runs[0] if len(runs)==1 else {'status':'batch','runs':runs}
 
 def gh_dispatch():
