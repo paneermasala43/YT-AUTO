@@ -6,7 +6,11 @@ from .core import api, env, now, iso, parse, DB
 YT='https://www.googleapis.com/youtube/v3/'
 CANVA='https://api.canva.com/rest/v1/'
 
-def yt_query(endpoint,**params): return api('GET',YT+endpoint,params={**params,'key':env('YOUTUBE_API_KEY')}).json()
+def yt_query(endpoint,**params):
+    # Official Data API: API key if set, else the owner's connected YouTube OAuth token (public metadata reads only).
+    k=(os.getenv('YOUTUBE_API_KEY') or '').split()
+    if k: return api('GET',YT+endpoint,params={**params,'key':k[0]}).json()
+    return api('GET',YT+endpoint,params=params,headers={'Authorization':'Bearer '+access(DB(),'youtube')}).json()
 def youtube_import(url):
     u=urlparse(url); parts=u.path.strip('/').split('/'); host=u.hostname
     if host not in ('youtube.com','www.youtube.com','m.youtube.com','youtu.be'): raise ValueError('Use YouTube channel or video URL')

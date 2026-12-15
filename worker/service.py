@@ -36,9 +36,11 @@ def discover_pins(db,settings,force=False):
     """Check pinned profiles/channels; authorized IG media -> tray; others kept as metadata sources."""
     pins=settings.get('pins') or []; changed=False; new=0
     for pin in pins:
+        if pin['platform']=='instagram' and '?' in pin.get('handle',''):
+            pin['handle']=pin['handle'].split('?')[0]; pin['url']='https://www.instagram.com/'+pin['handle']+'/'; changed=True
+    for pin in pins:
         last=pin.get('checked')
         if not force and last and parse(last)>now()-dt.timedelta(hours=6): continue
-        if pin['platform']=='youtube' and not os.getenv('YOUTUBE_API_KEY'): continue  # checked by the hourly cloud runner
         try:
             authorized=pin.get('auth')=='authorized'; rows=[]
             if pin['platform']=='youtube': rows=youtube_import(pin['url'])
@@ -190,9 +192,9 @@ def dispatch(body,spawn):
         plat=body.get('platform'); raw=str(body.get('handle','')).strip(); auth=body.get('auth','metadata')
         if plat not in ('instagram','youtube') or auth not in ('authorized','metadata') or not raw: raise ValueError('Platform, profile and authorization required')
         if plat=='instagram':
-            h=re.sub(r'^https?://(www\.)?instagram\.com/','',raw).strip('/@ ').split('/')[0]; url='https://www.instagram.com/'+h+'/'
+            h=re.sub(r'^https?://(www\.)?instagram\.com/','',raw.split('?')[0].split('#')[0]).strip('/@ ').split('/')[0]; url='https://www.instagram.com/'+h+'/'
         else:
-            h=raw if raw.startswith('http') else 'https://www.youtube.com/'+('@'+raw.lstrip('@') if not raw.startswith('channel/') else raw); url=h
+            raw=raw.split('?')[0].rstrip('/') if '/@' in raw or '/channel/' in raw else raw; h=raw if raw.startswith('http') else 'https://www.youtube.com/'+('@'+raw.lstrip('@') if not raw.startswith('channel/') else raw); url=h
         pins=[p for p in settings.get('pins') or [] if _pin_key(p['platform'],p['handle'])!=_pin_key(plat,h)]
         if len(pins)>=50: raise ValueError('Max 50 pins')
         pins.append({'platform':plat,'handle':h,'url':url,'auth':auth,'added':iso(now()),'status':'pending first check'}); settings['pins']=pins
