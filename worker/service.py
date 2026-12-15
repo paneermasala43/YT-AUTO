@@ -346,7 +346,9 @@ def dispatch(body,spawn):
         return {'ok':True,'message':NOW_MSG if gh_dispatch() else LATER_MSG}
     if op=='connect': return {'url':oauth_start(db,body['provider'])}
     if op=='run_day':
-        day=dt.date.fromisoformat(body['day']).isoformat(); settings['force_day']=day; db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True,'message':NOW_MSG if gh_dispatch() else LATER_MSG}
+        day=dt.date.fromisoformat(body['day']).isoformat(); settings['force_day']=day
+        for j in db.all('jobs',{'status':'eq.retry','attempts':'lt.3'}): db.update(j['id'],retry_at=iso(now()))
+        db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True,'message':NOW_MSG if gh_dispatch() else LATER_MSG}
     if op=='reconcile':
         j=db.req('GET','jobs',{'id':'eq.'+str(int(body['id']))})[0]; vid=body['youtube_id'];
         if j['status']!='held' or not re.fullmatch(r'[A-Za-z0-9_-]{11}',vid): raise ValueError('Only held job and valid YouTube video ID')
