@@ -11,7 +11,7 @@ from .job_media import archive, is_generated
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import PlainTextResponse, FileResponse
 from zoneinfo import ZoneInfo
-log=logging.getLogger(__name__)
+log=logging.getLogger(__name__); logging.basicConfig(level=logging.INFO)
 
 def safe_error(e):
     if isinstance(e,(ValueError,RuntimeError)) and len(str(e))<220 and 'http://' not in str(e) and 'https://' not in str(e): return str(e)
@@ -188,6 +188,7 @@ def claim_and_render(db,settings,force_day=None):
             youtube_upload(db,j,fresh,final,plan['title'],plan['description'])
         return {'status':'processing','job':id}
     except Exception as e:
+        log.exception('job %s failed',id)
         current=db.req('GET','jobs',{'id':'eq.'+str(id)})[0]
         if current['status']=='processing': return {'status':'processing','job':id}
         db.update(id,status='held' if current.get('upload_session') else ('retry' if j['attempts']<3 else 'failed'),error=safe_error(e),retry_at=iso(now()+dt.timedelta(minutes=10))); return {'status':'failed','job':id}

@@ -17,7 +17,12 @@ Koi emoji, hashtag, stage direction ya English heading nahi. JSON do: {{"text": 
     model = os.getenv('GEMINI_MODEL', 'gemini-flash-latest')
     r = api('POST', f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', headers={'x-goog-api-key': env('GEMINI_API_KEY')},
             json={'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 0.9, 'thinkingConfig': {'thinkingBudget': 0}}}, timeout=150).json()
-    text = json.loads(r['candidates'][0]['content']['parts'][0]['text'])['text'].strip()
+    raw = ''.join(p.get('text', '') for p in r['candidates'][0]['content']['parts'] if not p.get('thought'))
+    try: d = json.loads(raw)
+    except ValueError: d = raw
+    while isinstance(d, list) and d: d = d[0]
+    text = (d.get('text') or d.get('script') or next((v for v in d.values() if isinstance(v, str)), '')) if isinstance(d, dict) else str(d)
+    text = text.strip()
     if not 80 <= len(text) <= 1400: raise ValueError('Script length out of range')
     return text
 
