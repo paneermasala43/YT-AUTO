@@ -24,3 +24,6 @@
 
 ## Won't do
 - Downloading/ripping media from third-party pages/channels without permission.
+
+## E2E test — PASSED to upload (2026-12-15)
+Tray audio → clean chain → Gemini (gemini-flash-latest) → render → YouTube upload, video id `uygiIRHtLwM` on UNSEEN SACH (review mode, upload private). Fixes on the way: B2 creds read from encrypted Supabase copy, secrets sanitized, Gemini retry on 503. Awaiting owner approval before public publishing.
