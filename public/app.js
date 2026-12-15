@@ -104,7 +104,8 @@ function stepScenes() {
   return [h('div', { class: 'split' },
     h('div', { class: 'phone' }, h('iframe', { src, title: '3D preview', loading: 'lazy' })),
     h('div', {}, card('🎬 Video chuno', sel, j ? h('div', { class: 'meta' }, pill(j.status), h('b', {}, j.title || 'Title render ke baad aayega'), j.error ? h('small', { class: 'warnc' }, j.error) : null) : null),
-      card('🤖 AI Director plan', p?.hook ? h('p', { class: 'hook' }, '🪝 ' + p.hook) : null, shots, h('small', { class: 'muted' }, (j?.history || []).find((x) => x.renderer) ? `Renderer: ${(j.history.find((x) => x.renderer)).renderer.toUpperCase()}` : '3D: body · chest · heart · blood flow · orbit (aur scenes jud rahe hain)')),
+      card('🤖 AI Director plan', p?.hook ? h('p', { class: 'hook' }, '🪝 ' + p.hook) : null, shots,
+        p?.words?.length ? h('details', {}, h('summary', {}, '📝 Subtitles (' + p.words.length + ' words)'), h('p', { class: 'subs' }, p.words.map((w) => (Array.isArray(w) ? w[2] : w.w || w.word || w)).join(' '))) : null, h('small', { class: 'muted' }, (j?.history || []).find((x) => x.renderer) ? `Renderer: ${(j.history.find((x) => x.renderer)).renderer.toUpperCase()}` : '3D: body · chest · heart · blood flow · orbit (aur scenes jud rahe hain)')),
       j ? card('🎞️ Render', h('div', { class: 'row' }, now, regen), h('small', { class: 'muted' }, 'Rendering cloud mein hoti hai (GitHub Actions, free). Phone band kar sakte ho.')) : null))];
 }
 
@@ -146,16 +147,19 @@ function stepPublish() {
   const tog = (label, k) => { const i = h('input', { type: 'checkbox', checked: !!s[k] }); i.onchange = async () => { try { note(await act('settings', { settings: { [k]: i.checked } }, label + (i.checked ? ' ON' : ' OFF'))); } catch (e) { i.checked = !i.checked; note(e.message, true); } }; return h('label', { class: 'check' }, i, ' ' + label); };
   const yt = state.connections.youtube;
   const jobs = [...state.jobs].sort((a, b) => b.id - a.id);
-  const board = jobs.map((j) => h('div', { class: 'res' }, h('span', { class: 'num' }, j.id), h('div', { class: 'grow' },
-    h('b', {}, j.title || srcOf(j.source_id).title || 'Video #' + j.id), h('small', { class: 'muted' }, fmt(j.publish_at)), j.error ? h('small', { class: 'warnc' }, j.error) : null),
-    pill(j.status), j.youtube_id ? h('a', { href: 'https://youtu.be/' + j.youtube_id, target: '_blank', rel: 'noopener', class: 'btnlink' }, '▶ Dekho') : null,
-    j.status === 'review' ? btn('✔ Approve', () => act('approve', { id: j.id }), 'primary sm') : null));
+  const made = jobs.filter((j) => j.youtube_id || j.status === 'failed' || j.status === 'held');
+  const board = made.map((j, i) => { const cap = [j.title, j.description].filter(Boolean).join('\n\n');
+    return h('div', { class: 'group' }, h('div', { class: 'ghead' }, h('span', { class: 'num' }, made.length - i), h('div', { class: 'grow' }, h('b', {}, j.title || srcOf(j.source_id).title || 'Video #' + j.id), h('small', { class: 'muted' }, fmt(j.publish_at) + (chans().length > 1 ? ' · ' + chanName(j.target_channel) : ''))), pill(j.status),
+        j.status === 'review' ? btn('✔ Approve', () => act('approve', { id: j.id }), 'primary sm') : null),
+      j.youtube_id ? h('div', { class: 'gbody' }, h('div', { class: 'short' }, h('iframe', { src: 'https://www.youtube-nocookie.com/embed/' + j.youtube_id, title: 'YouTube Short', loading: 'lazy', allowfullscreen: true })),
+        h('div', { class: 'capbox' }, h('small', { class: 'muted' }, 'YouTube Shorts · caption + hashtags'), h('pre', {}, cap || '—'), h('div', { class: 'row' }, btn('📋 Copy', async () => { await navigator.clipboard.writeText(cap); return 'Caption copy ho gaya ✓'; }, 'ghost sm'), h('a', { href: 'https://studio.youtube.com/video/' + j.youtube_id + '/edit', target: '_blank', rel: 'noopener', class: 'btnlink' }, 'YouTube Studio ↗'))))
+        : h('small', { class: 'warnc' }, j.error || 'Upload nahi hua')); });
   const devLink = btn('📱 Is device ko link karo', async () => { const url = location.origin + '/#k=' + encodeURIComponent(key); await navigator.clipboard.writeText(url).catch(() => prompt('Ye link copy karo:', url)); return 'Link copy ho gaya: phone par kholo, key nahi poochega. Ise kisi ko mat bhejna.'; }, 'ghost');
   return [
     card('🚦 Autopilot', h('div', { class: 'grid2' }, tog('Autopilot chalu (roz videos banenge)', 'enabled'), tog('Upload se pehle mujhse poochho (approval)', 'review'), tog('Auto calendar (naye uploads apne aap lagao)', 'auto_calendar')),
       h('div', { class: 'row' }, s.enabled ? btn('⛔ EMERGENCY PAUSE', () => act('settings', { settings: { enabled: false } }, 'Sab ruk gaya. Koi upload nahi hoga.'), 'danger') : null,
         yt ? h('span', { class: 'st ok' }, '✓ YouTube: ' + (s.channel_name || 'connected')) : btn('YouTube connect karo', async () => { location.href = (await api('connect', { provider: 'youtube' })).url; }, 'primary'), devLink)),
-    card('📺 YouTube videos', board.length ? h('div', { class: 'board' }, board) : h('p', { class: 'muted' }, 'Abhi koi video nahi bana.')),
+    card('🎬 Final videos (naya sabse upar)', board.length ? h('div', { class: 'board' }, board) : h('p', { class: 'muted' }, 'Abhi koi video nahi bana. Autopilot banate hi yahan dikhega.')),
   ];
 }
 
@@ -172,11 +176,26 @@ async function openTray() {
   } catch (e) { t.replaceChildren(h('p', { class: 'warnc' }, e.message)); }
 }
 
+// ------------------------------------------------------------------ autopilot bar (Osho-style live pipeline)
+const FLOW = [['audio', 1, 'Audio'], ['director', 2, 'Scenes + AI'], ['render', 3, '3D Render'], ['canva', 4, 'Canva'], ['upload', 5, 'YouTube']];
+const flowStep = (stage) => ({ audio: 1, director: 2, render: 3, canva: 4, upload: 5, youtube_processing: 5, approval: 5, done: 5 }[stage] || 0);
+function apbar() {
+  const s = state.settings, bar = $('#apbar'); const run = state.jobs.find((j) => j.status === 'running');
+  const next = [...state.jobs].filter((j) => ['queued', 'retry'].includes(j.status)).sort((a, b) => a.publish_at.localeCompare(b.publish_at))[0];
+  const cur = run ? flowStep(run.stage) : 0;
+  document.querySelectorAll('#steps button').forEach((b) => b.classList.toggle('live', Number(b.dataset.step) === cur));
+  bar.className = run ? 'on' : '';
+  bar.replaceChildren(h('div', { class: 'apin' }, h('b', {}, run ? '🤖 Autopilot · Video #' + run.id : s.enabled ? '🤖 Autopilot ON' : '⏸ Autopilot paused'),
+    run ? h('div', { class: 'flow' }, FLOW.map(([k, n, label]) => h('span', { class: n < cur ? 'done' : n === cur ? 'now' : '', onclick: () => go(n) }, (n < cur ? '✓ ' : n === cur ? '● ' : '') + label)))
+      : h('small', { class: 'muted' }, next ? `Agla video: ${fmt(next.publish_at)}${chans().length > 1 ? ' · ' + chanName(next.target_channel) : ''} · time se ~2 ghante pehle apne aap banna shuru hoga` : 'Calendar khaali: Step 1 mein audio upload karo'),
+    run ? h('small', { class: 'muted' }, (run.title || srcOf(run.source_id).title || '') + ' · phone band kar sakte ho, sab cloud mein chal raha hai') : null));
+}
+
 // ------------------------------------------------------------------ shell
 function go(n) { step = n; localStorage.setItem('us.step', n); render(); scrollTo(0, 0); }
 function render() {
   document.querySelectorAll('#steps button').forEach((b) => b.classList.toggle('on', Number(b.dataset.step) === step));
-  const s = state.settings, p = $('#pilot'); p.textContent = s.enabled ? '● Autopilot ON' : '❚❚ Paused'; p.className = 'pill ' + (s.enabled ? 'on' : 'off');
+  apbar(); const s = state.settings, p = $('#pilot'); p.textContent = s.enabled ? '● Autopilot ON' : '❚❚ Paused'; p.className = 'pill ' + (s.enabled ? 'on' : 'off');
   $('#view').replaceChildren(...[stepSource, stepScenes, stepRender, stepCanva, stepPublish][step - 1](),
     h('div', { class: 'nextbar' }, step > 1 ? h('button', { class: 'ghost', onclick: () => go(step - 1) }, '← Peeche') : h('span'), step < 5 ? h('button', { class: 'primary', onclick: () => go(step + 1) }, 'Aage →') : h('span')));
 }
@@ -187,4 +206,5 @@ $('#trayBtn').onclick = openTray;
 $('#theme').onclick = () => localStorage.setItem('us.theme', document.documentElement.classList.toggle('light') ? 'light' : 'dark');
 $('#pilot').onclick = async () => { const on = !state.settings.enabled; if (on && !confirm('Autopilot chalu karein? Review mode ON hai to videos pehle private jayenge.')) return; try { note(await act('settings', { settings: { enabled: on } }, on ? 'Autopilot ON' : 'Autopilot paused')); } catch (e) { note(e.message, true); } };
 if (key) load().catch((e) => note(e.message, true)); else gate();
-setInterval(() => key && !document.hidden && load().catch(() => {}), 60000);
+
+setInterval(() => { if (!key || document.hidden || !state) return; const run = state.jobs.some((j) => j.status === 'running'); if (run || Date.now() % 60000 < 15000) load().catch(() => {}); }, 15000);

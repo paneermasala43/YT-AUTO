@@ -44,3 +44,11 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:20px}
 .chip{font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;white-space:nowrap}.dot{width:12px;height:12px;border-radius:50%;flex:none}
 .c0{background:#f2c14e33;color:var(--gold)}.dot.c0{background:var(--gold)}.c1{background:#4fd8ff33;color:var(--cyan)}.dot.c1{background:var(--cyan)}.c2{background:#ff7ad933;color:#ff7ad9}.dot.c2{background:#ff7ad9}.c3{background:#3ddc8433;color:var(--green)}.dot.c3{background:var(--green)}
 .day.today{border-color:var(--gold)}.pins select{width:auto}input[type=time]{width:auto}.sm{font-size:12px}.row select{width:auto;flex:1;min-width:200px}
+#apbar{max-width:1100px;margin:10px auto 0;padding:0 20px}#apbar .apin{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+#apbar.on .apin{border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan) inset}.flow{display:flex;gap:6px;flex-wrap:wrap}.flow span{font-size:12px;font-weight:700;padding:4px 10px;border-radius:20px;border:1px solid var(--line);color:var(--muted);cursor:pointer}
+.flow span.done{color:var(--green);border-color:var(--green)}.flow span.now{background:var(--cyan);color:#001a22;border-color:var(--cyan);animation:pulse 1.4s infinite}
+#steps button.live{box-shadow:0 0 0 2px var(--cyan) inset}@keyframes pulse{50%{opacity:.55}}
+.group{border:1px solid var(--line);border-radius:14px;padding:12px;display:grid;gap:12px}.ghead{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.ghead small{display:block}
+.gbody{display:grid;grid-template-columns:minmax(200px,280px) 1fr;gap:14px}.short{aspect-ratio:9/16;border-radius:14px;overflow:hidden;background:#000}.short iframe{width:100%;height:100%;border:0}
+.capbox{display:grid;gap:8px;align-content:start}.capbox pre{white-space:pre-wrap;margin:0;font:inherit;font-size:14px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;max-height:320px;overflow:auto}
+.subs{font-size:14px;line-height:1.7;margin:8px 0 0}@media (max-width:760px){.gbody{grid-template-columns:1fr}.short{max-width:280px;margin:auto}}
