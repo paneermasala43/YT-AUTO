@@ -58,9 +58,21 @@ def instagram_import(url):
 
 def ig_discovery(username):
     """Metadata of another Instagram professional account via official Business Discovery (needs Meta token)."""
-    me=env('META_IG_USER_ID'); u=re.sub(r'[^A-Za-z0-9._]','',username)[:30]
-    r=graph(me,fields=f'business_discovery.username({u}){{media.limit(50){{id,caption,permalink,timestamp,media_type,media_product_type,thumbnail_url}}}}')
-    return [dict(id='igm:'+v['id'],platform='instagram',title=(v.get('caption') or 'Reel')[:200],url=v['permalink'],published_at=v['timestamp']) for v in r['business_discovery'].get('media',{}).get('data',[]) if v.get('media_type')=='VIDEO']
+    me=env('META_IG_USER_ID'); u=str(username).lower()
+    if not re.fullmatch(r'[a-z0-9._]{1,30}',u): raise ValueError('Invalid Instagram username')
+    out=[]; after=None; seen=set()
+    for _ in range(100):
+        cursor=f'.after({after})' if after else ''
+        r=graph(me,fields=f'business_discovery.username({u}){{media.limit(50){cursor}{{id,caption,permalink,timestamp,media_type,media_product_type,thumbnail_url}}}}')
+        media=r.get('business_discovery',{}).get('media',{})
+        for v in media.get('data',[]):
+            if v.get('media_type')=='VIDEO' and v.get('media_product_type') in (None,'REELS') and v['id'] not in seen:
+                seen.add(v['id']); out.append(dict(id='ig:'+v['id'],platform='instagram',title=(v.get('caption') or 'Reel')[:200],url=v['permalink'],published_at=v['timestamp']))
+        if not media.get('paging',{}).get('next'): return out
+        token=media.get('paging',{}).get('cursors',{}).get('after')
+        if not token or token==after or not re.fullmatch(r'[A-Za-z0-9_+=/.-]+',token): raise ValueError('Invalid Instagram pagination cursor')
+        after=token
+    raise ValueError('Instagram discovery exceeded 5000 items')
 
 def fetch_media(url,path):
     """Direct authorized media file URL (https, audio/video only). Not for platform page URLs."""

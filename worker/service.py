@@ -5,6 +5,9 @@ from .providers import youtube_import, instagram_import, ig_discovery, fetch_med
 from .render import extract,transcribe,director,render,check
 from .core import api
 from . import tray
+from .source_tools import canonical_pin, ready_source, unique_sources, calendar_capacity
+from .original_audio import extract_original, duration as audio_duration
+from .job_media import archive, is_generated
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import PlainTextResponse, FileResponse
 from zoneinfo import ZoneInfo
@@ -22,7 +25,10 @@ def tick(force_day=None):
     if not settings.get('enabled'): return {'status':'paused'}
     return claim_and_render(db,settings,force_day)
 
-def _pin_key(platform,handle): return platform+':'+handle.lower()
+def _pin_key(platform,handle):
+    try: handle,_=canonical_pin(platform,handle)
+    except ValueError: handle=str(handle).strip()
+    return platform+':'+handle
 def import_to_tray(db,src_url,title,rights,media_url=None):
     """Download an authorized media file to the cloud tray and register it as a ready source."""
     with tempfile.TemporaryDirectory() as td:
@@ -33,36 +39,39 @@ def download_ig(url,p):
     from .providers import download
     download(url,p); return 'video/mp4'
 def discover_pins(db,settings,force=False):
-    """Check pinned profiles/channels; authorized IG media -> tray; others kept as metadata sources."""
+    """Discover metadata; ready Instagram originals are fetched at render time."""
     pins=settings.get('pins') or []; changed=False; new=0
     for pin in pins:
-        if pin['platform']=='instagram' and '?' in pin.get('handle',''):
-            pin['handle']=pin['handle'].split('?')[0]; pin['url']='https://www.instagram.com/'+pin['handle']+'/'; changed=True
-    for pin in pins:
-        last=pin.get('checked')
-        if not force and last and parse(last)>now()-dt.timedelta(hours=6): continue
         try:
-            authorized=pin.get('auth')=='authorized'; rows=[]
+            h,url=canonical_pin(pin['platform'],pin['url'])
+            if (h,url)!=(pin['handle'],pin['url']): pin.update(handle=h,url=url); changed=True
+            last=pin.get('checked')
+            if not force and last and parse(last)>now()-dt.timedelta(hours=6): continue
+            authorized=pin.get('auth')=='authorized'
             if pin['platform']=='youtube': rows=youtube_import(pin['url'])
-            elif not os.getenv('META_ACCESS_TOKEN') or not os.getenv('META_IG_USER_ID'): raise ValueError('Instagram needs Meta API token (META_ACCESS_TOKEN, META_IG_USER_ID); pin kept')
-            elif authorized: rows=instagram_import('https://www.instagram.com/'+pin['handle']+'/')
+            elif authorized: rows=instagram_import(pin['url'])
             else: rows=ig_discovery(pin['handle'])
-            known={s['id'] for s in db.all('sources',{'select':'id'})}; fresh=[r for r in rows if r['id'] not in known and ('ig:'+r['id'] not in known)]
-            for r in fresh:
-                r['rights']=False
-                if authorized and r['platform']=='instagram' and r.get('media_id') and tray.enabled():
-                    try:
-                        url=graph(r['media_id'],fields='media_url')['media_url']; sid=import_to_tray(db,r['url'],r['title'],True,media_url=url)
-                    except Exception as e: log.warning('ig import: %s',safe_error(e))
-                    r['rights']=True
+            existing={r['id']:r for r in db.all('sources')}
+            fresh=[]; upgraded=0
+            for r in unique_sources(rows):
+                old=existing.get(r['id']) or (existing.get('igm:'+r['id'][3:]) if r['id'].startswith('ig:') else None)
+                allowed=authorized and r['platform']=='instagram' and bool(r.get('media_id'))
+                if old:
+                    # Upgrade metadata in place, preserving the original job/source identity.
+                    if allowed and not ready_source(old):
+                        db.req('PATCH','sources',{'id':'eq.'+old['id']},{'media_id':r['media_id'],'rights':True}); upgraded+=1
+                    continue
+                r['rights']=bool(allowed); fresh.append(r)
             if fresh: db.req('POST','sources',data=fresh,prefer='resolution=ignore-duplicates,return=minimal')
-            new+=len(fresh); pin.update(checked=iso(now()),status=f'ok · {len(fresh)} new · {len(rows)} seen',count=len(rows))
+            new+=len(fresh)+upgraded
+            pin.update(checked=iso(now()),status=f'ok · {len(fresh)} new · {upgraded} authorized · {len(rows)} seen',count=len(rows))
         except Exception as e: pin.update(checked=iso(now()),status='⚠ '+safe_error(e))
         changed=True
     if changed:
         cur=db.settings(); cur['pins']=pins; db.req('PATCH','settings',{'id':'eq.1'},{'data':cur})
         if new and cur.get('auto_calendar',True) and cur.get('times'):
-            rows=calendar(db.all('sources',{'rights':'eq.true'}),db.all('jobs'),now().astimezone(ZoneInfo(cur['timezone'])).date().isoformat(),cur)[:300]
+            jobs=db.all('jobs'); room=calendar_capacity(jobs)
+            rows=calendar([s for s in db.all('sources',{'rights':'eq.true'}) if ready_source(s)],jobs,now().astimezone(ZoneInfo(cur['timezone'])).date().isoformat(),cur)[:room] if room else []
             if rows: db.req('POST','jobs',data=rows,prefer='resolution=ignore-duplicates,return=minimal')
     return new
 
@@ -106,7 +115,7 @@ def housekeeping(db,settings):
     # Free Media Tray space once a video is safely on YouTube.
     if settings.get('tray_cleanup',True) and tray.enabled():
         done={j['source_id'] for j in db.all('jobs',{'status':'in.(scheduled,published)','select':'source_id'})}
-        for s in db.all('sources',{'platform':'eq.tray','object_path':'like.b2:*'}):
+        for s in db.all('sources',{'object_path':'like.b2:*'}):
             if s['id'] in done:
                 try: tray.delete(s['object_path'][3:]); db.req('PATCH','sources',{'id':'eq.'+s['id']},{'object_path':None})
                 except Exception as e: log.warning('tray cleanup: %s',safe_error(e))
@@ -120,9 +129,18 @@ def claim_and_render(db,settings,force_day=None):
     try:
         with tempfile.TemporaryDirectory(prefix='shorts-') as td:
             p=Path(td); src=p/'source'; audio=p/'audio.mp3'; video=p/'render.mp4'; final=video
-            source_file(s,src); extract(src,audio); db.update(id,stage='director'); transcript=transcribe(audio); plan=director(transcript); db.update(id,stage='render',title=plan['title'],description=plan['description']); render(audio,transcript,plan,video,settings.get('handle','unseensachh'),channel_dp(settings,p))
+            source_file(s,src); original=settings.get('audio_mode','original')=='original'
+            (extract_original if original else extract)(src,audio)
+            keep_media=settings.get('keep_generated_media',False)
+            if keep_media:
+                if not tray.enabled(): raise ValueError('Enable B2 Media Tray or turn off generated-media archiving')
+                archive(id,j['attempts'],'audio',audio)
+            db.update(id,stage='director'); transcript=transcribe(audio); plan=director(transcript); db.update(id,stage='render',title=plan['title'],description=plan['description']); render(audio,transcript,plan,video,settings.get('handle','unseensachh'),channel_dp(settings,p))
             if settings.get('canva'):
                 db.update(id,stage='canva'); final=p/'canva.mp4'; design=canva_export(db,video,final); check(final,video); db.update(id,history=[{'canva_design':design}])
+            if original and audio_duration(final)+0.25<audio_duration(audio):
+                raise ValueError('Rendered video cut original audio; fix renderer before upload')
+            if keep_media: archive(id,j['attempts'],'final',final)
             fresh=db.settings()
             if not fresh.get('enabled') or fresh['channel']!=settings['channel']: raise ValueError('Paused or channel changed before upload')
             youtube_upload(db,j,fresh,final,plan['title'],plan['description'])
@@ -137,7 +155,9 @@ def dispatch(body,spawn):
     if op=='state':
         return {'settings':settings,'sources':db.all('sources',{'order':'published_at.asc.nullslast'}),'jobs':db.all('jobs',{'select':'id,source_id,publish_at,status,stage,attempts,youtube_id,title,description,error,history','order':'publish_at.asc'}),'connections':{p:bool(db.creds(p)) for p in ('youtube','canva')}}
     if op=='settings':
-        incoming=body['settings']; allowed={'daily','times','timezone','lead_minutes','canva','monthly_jobs','made_for_kids','synthetic','order','enabled','review','tray_cleanup','auto_calendar'}; settings.update({k:v for k,v in incoming.items() if k in allowed}); validate_settings(settings)
+        incoming=body['settings']; allowed={'daily','times','timezone','lead_minutes','canva','monthly_jobs','made_for_kids','synthetic','order','enabled','review','tray_cleanup','auto_calendar','audio_mode','keep_generated_media'}; settings.update({k:v for k,v in incoming.items() if k in allowed}); validate_settings(settings)
+        if settings.get('audio_mode','original') not in ('original','enhanced'): raise ValueError('Invalid audio mode')
+        if type(settings.get('keep_generated_media',False)) is not bool: raise ValueError('Invalid archive setting')
         if settings.get('enabled') and not db.creds('youtube'): raise ValueError('Connect YouTube first')
         if settings.get('canva') and not db.creds('canva'): raise ValueError('Connect Canva first')
         db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True}
@@ -153,7 +173,8 @@ def dispatch(body,spawn):
         if path and (path.startswith('/') or '..' in path.split('/')): raise ValueError('Invalid storage path')
         db.req('PATCH','sources',{'id':'eq.'+s['id']},{'rights':True,**({'object_path':path} if path else {})}); return {'ok':True}
     if op=='calendar':
-        rows=calendar(db.all('sources'),db.all('jobs'),body['start'],settings)
+        jobs=db.all('jobs'); room=calendar_capacity(jobs)
+        rows=calendar([s for s in db.all('sources') if ready_source(s)],jobs,body['start'],settings)[:room] if room else []
         if rows: db.req('POST','jobs',data=rows,prefer='resolution=ignore-duplicates,return=minimal')
         return {'count':len(rows)}
     if op=='reschedule':
@@ -188,20 +209,34 @@ def dispatch(body,spawn):
         for i,x in enumerate(body.get('items') or []):
             name=str(x.get('name',''))
             if name not in known: raise ValueError('File not found in tray: upload again')
+            if is_generated(name): raise ValueError('Generated media cannot be registered as an original')
             rows.append({'id':tray.source_id(name),'platform':'tray','title':str(x.get('title') or name.rsplit('/',1)[-1])[:200],'url':'','object_path':'b2:'+name,'rights':True,'published_at':iso(base+dt.timedelta(seconds=i))})
         if rows: db.req('POST','sources',data=rows,prefer='resolution=ignore-duplicates,return=minimal')
         return {'count':len(rows),'message':f'{len(rows)} file(s) added to library. Build calendar to schedule.'}
+    if op=='tray_bind':
+        if body.get('rights') is not True: raise ValueError('Confirm media reuse permission')
+        name=str(body.get('name','')); target=db.source(str(body['id']))
+        if is_generated(name): raise ValueError('Choose an original media file, not a generated output')
+        if target['platform'] not in ('youtube','instagram'): raise ValueError('Select a discovered video')
+        if name not in {f['name'] for f in tray.files()}: raise ValueError('File not found in tray')
+        path='b2:'+name
+        if db.all('jobs',{'source_id':'eq.'+target['id'],'status':'in.(running,review,processing,scheduled,published)'}): raise ValueError('Source already in production or uploaded')
+        attached=db.all('sources',{'object_path':'eq.'+path})
+        for other in attached:
+            if other['id']==target['id']: continue
+            if other['platform']!='tray' or db.all('jobs',{'source_id':'eq.'+other['id']}): raise ValueError('File is already assigned or scheduled')
+            db.req('PATCH','sources',{'id':'eq.'+other['id']},{'object_path':None,'rights':False})
+        db.req('PATCH','sources',{'id':'eq.'+target['id']},{'object_path':path,'rights':True})
+        return {'ok':True,'message':'Original media linked to discovered video; build calendar to schedule'}
     if op=='tray_delete':
-        name=str(body.get('name','')); sid=tray.source_id(name)
-        if db.all('jobs',{'source_id':'eq.'+sid,'status':'in.(queued,retry,running,review,processing)','select':'id'}): raise ValueError('File is scheduled; reschedule or wait until it is uploaded')
-        tray.delete(name); db.req('PATCH','sources',{'id':'eq.'+sid},{'object_path':None,'rights':False}); return {'ok':True,'message':'Deleted from tray'}
+        name=str(body.get('name',''))
+        for source in db.all('sources',{'object_path':'eq.b2:'+name}):
+            if db.all('jobs',{'source_id':'eq.'+source['id'],'status':'in.(queued,retry,running,review,processing)','select':'id'}): raise ValueError('File is scheduled; reschedule or wait until it is uploaded')
+        tray.delete(name); db.req('PATCH','sources',{'object_path':'eq.b2:'+name},{'object_path':None,'rights':False}); return {'ok':True,'message':'Deleted from tray'}
     if op=='pin':
         plat=body.get('platform'); raw=str(body.get('handle','')).strip(); auth=body.get('auth','metadata')
         if plat not in ('instagram','youtube') or auth not in ('authorized','metadata') or not raw: raise ValueError('Platform, profile and authorization required')
-        if plat=='instagram':
-            h=re.sub(r'^https?://(www\.)?instagram\.com/','',raw.split('?')[0].split('#')[0]).strip('/@ ').split('/')[0]; url='https://www.instagram.com/'+h+'/'
-        else:
-            raw=raw.split('?')[0].rstrip('/') if '/@' in raw or '/channel/' in raw else raw; h=raw if raw.startswith('http') else 'https://www.youtube.com/'+('@'+raw.lstrip('@') if not raw.startswith('channel/') else raw); url=h
+        h,url=canonical_pin(plat,raw)
         pins=[p for p in settings.get('pins') or [] if _pin_key(p['platform'],p['handle'])!=_pin_key(plat,h)]
         if len(pins)>=50: raise ValueError('Max 50 pins')
         pins.append({'platform':plat,'handle':h,'url':url,'auth':auth,'added':iso(now()),'status':'pending first check'}); settings['pins']=pins
