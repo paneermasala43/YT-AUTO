@@ -293,6 +293,18 @@ def dispatch(body,spawn):
     if op=='unpin':
         settings['pins']=[p for p in settings.get('pins') or [] if _pin_key(p['platform'],p['handle'])!=_pin_key(body.get('platform',''),str(body.get('handle','')))]
         db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True,'message':'Unpinned (imported items kept)'}
+    if op=='reset':
+        # Owner-confirmed wipe of app data (YouTube videos are not touched).
+        if body.get('confirm')!='DELETE ALL': raise ValueError('Confirm text required')
+        for j in db.all('jobs'): db.req('DELETE','jobs',{'id':'eq.'+str(j['id'])})
+        for s in db.all('sources'): db.req('DELETE','sources',{'id':'eq.'+s['id']})
+        n=0
+        try:
+            tray.sync_creds(db)
+            for f in tray.files(): tray.delete(f['name']); n+=1
+        except Exception as e: log.warning('reset tray: %s',safe_error(e))
+        for k in ('pins','assign','force_day'): settings.pop(k,None)
+        db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True,'tray':n}
     if op=='pins_check':
         n=discover_pins(db,settings,force=True); c=fill_calendar(db,db.settings()); return {'count':n,'message':f'{n} naye video mile ✓ calendar mein {c} lag gaye'}
     if op=='reference':
