@@ -166,7 +166,13 @@ def claim_and_render(db,settings,force_day=None):
             try: db.update(id,history=[{'plan3d':studio3d.build(transcript,plan,min(174.5,audio_duration(audio)),hdl),'hook':plan.get('hook','')}])
             except Exception as e: log.warning('plan preview: %s',safe_error(e))
             db.update(id,stage='render',title=plan['title'],description=plan['description']); info=render(audio,transcript,plan,video,hdl,channel_dp({'channel':ch},p)); db.update(id,history=[{**info,'hook':plan.get('hook','')}])
-            if settings.get('canva'):
+            # Step 4 Polish (free, replaces Canva): loudness to YouTube level + clean final export.
+            db.update(id,stage='canva'); pol=p/'final.mp4'
+            import subprocess
+            r=subprocess.run(['ffmpeg','-y','-v','error','-i',str(video),'-c:v','copy','-af','loudnorm=I=-14:TP=-1.5:LRA=11','-c:a','aac','-b:a','192k','-ar','48000','-map_metadata','-1','-movflags','+faststart',str(pol)],capture_output=True,text=True)
+            if r.returncode==0 and pol.stat().st_size>0: video=final=pol
+            else: log.warning('polish: %s',r.stderr[-200:])
+            if False:
                 # Canva is a required step when ON: render -> Canva -> export -> YouTube. No silent skip.
                 if not db.creds('canva'): raise ValueError('Canva connected nahi hai: Step 4 mein Canva connect karo')
                 db.update(id,stage='canva'); final=p/'canva.mp4'; design=canva_export(db,video,final); check(final,video); db.update(id,history=[{**info,'hook':plan.get('hook',''),'canva_design':design}])

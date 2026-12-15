@@ -140,15 +140,9 @@ function stepRender() {
       rows.length ? h('div', { class: 'board' }, rows) : h('p', { class: 'muted' }, 'Kuch render nahi ho raha. Step 1 mein calendar banao.'))];
 }
 
-// ------------------------------------------------------------------ step 4: canva (required step before YouTube)
+// ------------------------------------------------------------------ step 4: polish (free, automatic)
 function stepCanva() {
-  const s = state.settings, c = state.connections.canva;
-  const i = h('input', { type: 'checkbox', checked: !!s.canva, disabled: !c });
-  i.onchange = async () => { try { note(await act('settings', { settings: { canva: i.checked } }, 'Canva step ' + (i.checked ? 'ON' : 'OFF'))); } catch (e) { i.checked = !i.checked; note(e.message, true); } };
-  return [card('🎨 Canva (render ke baad, YouTube se pehle)', h('ol', { class: 'flowlist' }, h('li', {}, '3D render ready'), h('li', {}, 'Video Canva mein jaata hai (tumhara template: logo / intro / outro)'), h('li', {}, 'Canva se MP4 export'), h('li', {}, 'Wahi export seedha YouTube par publish')),
-    h('div', { class: 'row' }, c ? h('span', { class: 'st ok' }, '✓ Canva connected') : state.canva_ready ? btn('Canva connect karo', async () => { location.href = (await api('connect', { provider: 'canva' })).url; }, 'primary') : h('span', { class: 'st warn' }, 'Canva app keys abhi set nahi'),
-      h('label', { class: 'check' }, i, ' Har video Canva se hokar hi upload ho (zaroori)')),
-    s.canva ? h('small', { class: 'muted' }, 'Canva fail ho to video upload nahi hota: dobara try hota hai (max 3).') : null)];
+  return [card('✨ Polish (automatic)', h('ol', { class: 'flowlist' }, h('li', {}, '3D render ready'), h('li', {}, 'Awaaz YouTube level par (-14 LUFS), clean AAC audio'), h('li', {}, 'Final 1080x1920 MP4 export'), h('li', {}, 'Seedha YouTube par upload')), h('small', { class: 'muted' }, 'Free hai, koi account ya click nahi chahiye.'))];
 }
 
 // ------------------------------------------------------------------ step 5: publish (autopilot + approvals)
@@ -187,7 +181,7 @@ async function openTray() {
 }
 
 // ------------------------------------------------------------------ autopilot bar (Osho-style live pipeline)
-const FLOW = [['audio', 1, 'Audio'], ['director', 2, 'Scenes + AI'], ['render', 3, '3D Render'], ['canva', 4, 'Canva'], ['upload', 5, 'YouTube']];
+const FLOW = [['audio', 1, 'Audio'], ['director', 2, 'Scenes + AI'], ['render', 3, '3D Render'], ['canva', 4, 'Polish'], ['upload', 5, 'YouTube']];
 const flowStep = (stage) => ({ audio: 1, director: 2, render: 3, canva: 4, upload: 5, youtube_processing: 5, approval: 5, done: 5 }[stage] || 0);
 function apbar() {
   const s = state.settings, bar = $('#apbar'); const run = state.jobs.find((j) => j.status === 'running');
