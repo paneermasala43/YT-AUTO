@@ -39,10 +39,15 @@ def render(audio, transcript, plan, output, handle='unseensachh', dp=None, durat
         p = build(transcript, plan, duration, handle, dp)
         if p['dp']: p['dp'] = job+'/dp.jpg'
         (folder/'plan.json').write_text(json.dumps(p, ensure_ascii=False), encoding='utf-8')
-        cmd = ['node', str(ROOT/'render.mjs'), str(ROOT/'index.html'), '--out', str(Path(output).resolve()), '--width', '1080', '--height', '1920',
+        # CPU-only runner: draw at 720x1280 / 24 fps (overlay is vw-based, so layout is identical), then upscale to 1080x1920.
+        w, hgt = os.getenv('STUDIO3D_SIZE', '720x1280').split('x'); fps = int(os.getenv('STUDIO3D_FPS', '24')); raw = Path(output).with_suffix('.raw.mp4').resolve()
+        cmd = ['node', str(ROOT/'render.mjs'), str(ROOT/'index.html'), '--out', str(raw), '--width', w, '--height', hgt,
                '--fps', str(fps), '--duration', f"{p['duration']:.2f}", '--audio', str(Path(audio).resolve()), '--query', 'plan='+job+'/plan.json',
-               '--workers', os.getenv('STUDIO3D_WORKERS', '4'), '--crf', '20']
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=int(os.getenv('STUDIO3D_TIMEOUT', '2400')))
+               '--workers', os.getenv('STUDIO3D_WORKERS', str(max(2, os.cpu_count() or 2))), '--crf', '18']
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=int(os.getenv('STUDIO3D_TIMEOUT', '3600')))
         if r.returncode != 0: raise ValueError('3D render failed: '+(r.stderr or r.stdout)[-400:])
+        u = subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', str(raw), '-vf', 'scale=1080:1920:flags=lanczos', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', str(Path(output).resolve())], capture_output=True, text=True)
+        raw.unlink(missing_ok=True)
+        if u.returncode != 0: raise ValueError('Upscale failed: '+u.stderr[-300:])
         p['dp'] = None; return p
     finally: shutil.rmtree(folder, ignore_errors=True)

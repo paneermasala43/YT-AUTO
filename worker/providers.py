@@ -103,6 +103,9 @@ def download(url,path,headers=None,max_bytes=180_000_000):
 
 def source_file(s,path):
     if not s['rights']: raise ValueError('Rights not confirmed')
+    if (s.get('object_path') or '').startswith('gen:'):
+        from .original import make_audio
+        make_audio(s['title'],path); return
     if (s.get('object_path') or '').startswith('b2:'):
         from . import tray
         tray.download_to(s['object_path'][3:],path,download); return
@@ -208,7 +211,11 @@ def check_youtube(db,job,settings):
     v=items[0]; status=v['status']; processing=v.get('processingDetails',{}).get('processingStatus')
     if status.get('uploadStatus') in ('failed','rejected','deleted') or processing in ('failed','terminated'): db.update(job['id'],status='held',stage='youtube',error='YouTube processing/review failed'); return
     if processing!='succeeded' and status.get('uploadStatus')!='processed': return
-    if not settings['enabled'] or parse(job['publish_at'])<=now()+dt.timedelta(minutes=3): db.update(job['id'],status='held',stage='youtube',error='Private video retained: automation paused or deadline missed'); return
+    if not settings['enabled']: db.update(job['id'],status='held',stage='youtube',error='Private video retained: automation paused'); return
+    if parse(job['publish_at'])<=now()+dt.timedelta(minutes=3):
+        # Slot already passed while rendering: publish right away instead of stopping.
+        api('PUT',YT+'videos',params={'part':'status'},headers=h,json={'id':vid,'status':{'privacyStatus':'public','selfDeclaredMadeForKids':settings['made_for_kids'],'containsSyntheticMedia':settings['synthetic']}})
+        db.update(job['id'],status='published',stage='done',error=None); return
     if settings.get('review') and not any(isinstance(h,dict) and h.get('approved') for h in job.get('history') or []):
         db.update(job['id'],status='review',stage='approval',error=None); return
     api('PUT',YT+'videos',params={'part':'status'},headers=h,json={'id':vid,'status':{'privacyStatus':'private','publishAt':iso(parse(job['publish_at'])),'selfDeclaredMadeForKids':settings['made_for_kids'],'containsSyntheticMedia':settings['synthetic']}})

@@ -13,10 +13,10 @@ def env(k):
 
 def validate_settings(s):
     daily=int(s['daily']); times=s['times']; ZoneInfo(s['timezone'])
-    if not 1<=daily<=3: raise ValueError('1–3 videos per day')
+    if not 1<=daily<=4: raise ValueError('1–4 videos per day')
     if not s.get('random_times') and (len(times)!=daily or len(set(times))!=daily): raise ValueError('Select 1–3 distinct times')
     for c in s.get('channels') or []:
-        if not 1<=int(c.get('daily',1))<=3: raise ValueError('Har channel: 1–3 videos per day')
+        if not 1<=int(c.get('daily',1))<=4: raise ValueError('Har channel: 1–4 videos per day')
     for t in list(times)+list(s.get('window') or []):
         if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d',t): raise ValueError('Use HH:MM')
     if not 60<=int(s.get('lead_minutes',120))<=120: raise ValueError('Lead time 60–120 minutes (hourly cloud runner)')
@@ -52,7 +52,7 @@ def calendar(sources, jobs, start, settings):
     for _ in range(800):
         if not pool or not chans: break
         for c in chans:
-            n=max(1,min(3,int(c.get('daily',1)))); have=count.get((c['id'],d),0)
+            n=max(1,min(4,int(c.get('daily',1)))); have=count.get((c['id'],d),0)
             for t in day_times(settings,c['id'],d.isoformat(),n)[have:]:
                 slot=dt.datetime.combine(d,dt.time.fromisoformat(t),tz)
                 if slot<=cutoff or slot in taken: continue

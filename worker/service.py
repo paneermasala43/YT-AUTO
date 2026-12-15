@@ -4,7 +4,7 @@ from .core import DB, now, iso, parse, env, calendar, validate_settings, channel
 from .providers import youtube_import, instagram_import, ig_discovery, fetch_media, graph, source_file, oauth_start, oauth_finish, canva_export, youtube_upload, check_youtube, access, ykey, YT
 from .render import extract,transcribe,director,render,check
 from .core import api
-from . import tray
+from . import tray, studio3d
 from .source_tools import canonical_pin, ready_source, unique_sources, calendar_capacity
 from .original_audio import extract_original, duration as audio_duration
 from .job_media import archive, is_generated
@@ -91,6 +91,9 @@ def discover_pins(db,settings,force=False):
 def fill_calendar(db,settings,start=None):
     """Automatic calendar: every ready source gets the next free (random) slot on a connected channel."""
     if not settings.get('auto_calendar',True) and start is None: return 0
+    # Reference videos (other channels / links) give only a topic: derive an original-content source for each.
+    refs=[s for s in db.all('sources',{'rights':'eq.false','platform':'eq.youtube'})]
+    if refs: db.req('POST','sources',data=[{'id':'orig:'+s['id'],'platform':'original','title':s['title'][:200],'url':s.get('url') or '','object_path':'gen:'+s['id'],'rights':True,'published_at':s.get('published_at')} for s in refs],prefer='resolution=ignore-duplicates,return=minimal')
     jobs=db.all('jobs'); room=calendar_capacity(jobs)
     rows=calendar([s for s in db.all('sources',{'rights':'eq.true'}) if ready_source(s)],jobs,start or now().astimezone(ZoneInfo(settings['timezone'])).date().isoformat(),settings)[:room] if room else []
     if rows: db.req('POST','jobs',data=rows,prefer='resolution=ignore-duplicates,return=minimal')
@@ -132,7 +135,8 @@ def housekeeping(db,settings):
         except Exception as e: db.update(j['id'],error=safe_error(e))
     # Mark missed deadlines rather than silently losing queued jobs.
     for j in db.all('jobs',{'status':'in.(queued,retry)','publish_at':'lte.'+iso(now()+dt.timedelta(minutes=5))}):
-        db.update(j['id'],status='held',error='Missed production deadline; reschedule')
+        if j['attempts']<3: db.update(j['id'],status='retry',publish_at=iso(now()+dt.timedelta(minutes=150)),retry_at=iso(now()),error=None)  # keep going: next slot
+        else: db.update(j['id'],status='failed',error='3 baar fail: logs dekho')
     for j in db.all('jobs',{'status':'eq.review','publish_at':'lte.'+iso(now()+dt.timedelta(minutes=5))}):
         db.update(j['id'],status='held',error='Not approved before publish time; video kept private')
     # Free Media Tray space once a video is safely on YouTube.
@@ -158,9 +162,14 @@ def claim_and_render(db,settings,force_day=None):
             if keep_media:
                 if not tray.enabled(): raise ValueError('Enable B2 Media Tray or turn off generated-media archiving')
                 archive(id,j['attempts'],'audio',audio)
-            db.update(id,stage='director'); transcript=transcribe(audio); plan=director(transcript); db.update(id,stage='render',title=plan['title'],description=plan['description']); ch=j.get('target_channel') or settings['channel']; cinfo=next((c for c in channels_of(settings) if c['id']==ch),{}); info=render(audio,transcript,plan,video,cinfo.get('handle') or settings.get('handle','unseensachh'),channel_dp({'channel':ch},p)); db.update(id,history=[{**info,'hook':plan.get('hook','')}])
+            db.update(id,stage='director'); transcript=transcribe(audio); plan=director(transcript); ch=j.get('target_channel') or settings['channel']; cinfo=next((c for c in channels_of(settings) if c['id']==ch),{}); hdl=cinfo.get('handle') or settings.get('handle','unseensachh')
+            try: db.update(id,history=[{'plan3d':studio3d.build(transcript,plan,min(174.5,audio_duration(audio)),hdl),'hook':plan.get('hook','')}])
+            except Exception as e: log.warning('plan preview: %s',safe_error(e))
+            db.update(id,stage='render',title=plan['title'],description=plan['description']); info=render(audio,transcript,plan,video,hdl,channel_dp({'channel':ch},p)); db.update(id,history=[{**info,'hook':plan.get('hook','')}])
             if settings.get('canva'):
-                db.update(id,stage='canva'); final=p/'canva.mp4'; design=canva_export(db,video,final); check(final,video); db.update(id,history=[{'canva_design':design}])
+                # Canva is a required step when ON: render -> Canva -> export -> YouTube. No silent skip.
+                if not db.creds('canva'): raise ValueError('Canva connected nahi hai: Step 4 mein Canva connect karo')
+                db.update(id,stage='canva'); final=p/'canva.mp4'; design=canva_export(db,video,final); check(final,video); db.update(id,history=[{**info,'hook':plan.get('hook',''),'canva_design':design}])
             if original and audio_duration(final)+0.25<audio_duration(audio):
                 raise ValueError('Rendered video cut original audio; fix renderer before upload')
             if keep_media: archive(id,j['attempts'],'final',final)
@@ -284,7 +293,16 @@ def dispatch(body,spawn):
     if op=='unpin':
         settings['pins']=[p for p in settings.get('pins') or [] if _pin_key(p['platform'],p['handle'])!=_pin_key(body.get('platform',''),str(body.get('handle','')))]
         db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True,'message':'Unpinned (imported items kept)'}
-    if op=='pins_check': return {'count':discover_pins(db,settings,force=True),'message':'Pinned sources checked'}
+    if op=='pins_check':
+        n=discover_pins(db,settings,force=True); c=fill_calendar(db,db.settings()); return {'count':n,'message':f'{n} naye video mile ✓ calendar mein {c} lag gaye'}
+    if op=='reference':
+        from .providers import yt_query
+        m=re.search(r'(?:v=|youtu\.be/|shorts/)([A-Za-z0-9_-]{11})',str(body.get('url','')))
+        if not m: raise ValueError('YouTube video link sahi nahi hai')
+        it=yt_query('videos',part='snippet',id=m.group(1))['items']
+        if not it: raise ValueError('Video nahi mila')
+        sn=it[0]['snippet']; db.req('POST','sources',data=[{'id':'yt:'+m.group(1),'platform':'youtube','title':sn['title'][:200],'url':'https://youtu.be/'+m.group(1),'published_at':sn['publishedAt'],'rights':False}],prefer='resolution=ignore-duplicates,return=minimal')
+        c=fill_calendar(db,settings,now().astimezone(ZoneInfo(settings['timezone'])).date().isoformat()); return {'ok':True,'message':f'Topic add ✓ calendar mein {c} video lag gaya (original script banegi)'}
     if op=='tray_import_url':
         if body.get('rights') is not True: raise ValueError('Confirm you own or have permission for this media')
         urls=[u.strip() for u in str(body.get('urls','')).split() if u.strip()][:10]; done=0; errs=[]
