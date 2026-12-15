@@ -32,7 +32,7 @@ def tick(force_day=None):
         if not settings.get('enabled'): break
     return runs[0] if len(runs)==1 else {'status':'batch','runs':runs}
 
-def dispatch():
+def gh_dispatch():
     """Start the GitHub Actions render now (instead of waiting for the hourly cron). Needs GITHUB_DISPATCH_TOKEN."""
     tok=(os.getenv('GITHUB_DISPATCH_TOKEN') or '').split()
     if not tok or tok[0]=='unset': return False
@@ -303,10 +303,10 @@ def dispatch(body,spawn):
         if j['status']=='running': raise ValueError('Abhi ban raha hai, thoda ruko')
         db.update(j['id'],status='queued',stage='calendar',attempts=0,retry_at=iso(now()),error=None,history=[])
         settings['force_day']=parse(j['publish_at']).astimezone(ZoneInfo(settings['timezone'])).date().isoformat(); db.req('PATCH','settings',{'id':'eq.1'},{'data':settings})
-        return {'ok':True,'message':NOW_MSG if dispatch() else LATER_MSG}
+        return {'ok':True,'message':NOW_MSG if gh_dispatch() else LATER_MSG}
     if op=='connect': return {'url':oauth_start(db,body['provider'])}
     if op=='run_day':
-        day=dt.date.fromisoformat(body['day']).isoformat(); settings['force_day']=day; db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True,'message':NOW_MSG if dispatch() else LATER_MSG}
+        day=dt.date.fromisoformat(body['day']).isoformat(); settings['force_day']=day; db.req('PATCH','settings',{'id':'eq.1'},{'data':settings}); return {'ok':True,'message':NOW_MSG if gh_dispatch() else LATER_MSG}
     if op=='reconcile':
         j=db.req('GET','jobs',{'id':'eq.'+str(int(body['id']))})[0]; vid=body['youtube_id'];
         if j['status']!='held' or not re.fullmatch(r'[A-Za-z0-9_-]{11}',vid): raise ValueError('Only held job and valid YouTube video ID')
