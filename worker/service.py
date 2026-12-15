@@ -118,7 +118,7 @@ def needs_render():
 
 def housekeeping(db,settings):
     # Expired running locks are held for review if upload might have started.
-    for j in db.all('jobs',{'status':'eq.running','updated_at':'lt.'+iso(now()-dt.timedelta(minutes=45))}):
+    for j in db.all('jobs',{'status':'eq.running','updated_at':'lt.'+iso(now()-dt.timedelta(minutes=100))}):
         db.update(j['id'],status='held' if j.get('upload_session') else ('retry' if j['attempts']<3 else 'failed'),error='Interrupted worker; review uncertain uploads',retry_at=iso(now()))
     for j in db.all('jobs',{'status':'eq.processing'}):
         try: check_youtube(db,j,settings)
