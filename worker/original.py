@@ -16,7 +16,7 @@ Rules: 40-55 second ki Hindi (Devanagari) narration, aasaan bhasha, pehli line m
 Koi emoji, hashtag, stage direction ya English heading nahi. JSON do: {{"text": "..."}}'''
     model = os.getenv('GEMINI_MODEL', 'gemini-flash-latest')
     r = api('POST', f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', headers={'x-goog-api-key': env('GEMINI_API_KEY')},
-            json={'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 0.9}}, timeout=90).json()
+            json={'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 0.9, 'thinkingConfig': {'thinkingBudget': 0}}}, timeout=150).json()
     text = json.loads(r['candidates'][0]['content']['parts'][0]['text'])['text'].strip()
     if not 80 <= len(text) <= 1400: raise ValueError('Script length out of range')
     return text

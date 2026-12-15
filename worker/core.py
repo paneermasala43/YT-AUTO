@@ -66,7 +66,11 @@ def calendar(sources, jobs, start, settings):
 def api(method,url,**kw):
     kw.setdefault('timeout',45); import time
     for wait in (4,12,30,0):
-        r=requests.request(method,url,**kw)
+        try: r=requests.request(method,url,**kw)
+        except (requests.Timeout,requests.ConnectionError):
+            # Gemini sometimes stalls: retry AI calls on timeout too (never media uploads).
+            if not wait or 'generativelanguage' not in url: raise
+            time.sleep(wait); continue
         # Retry transient provider overloads (idempotent reads and AI generation only; never media uploads).
         if r.status_code not in (429,500,502,503,504) or not wait or 'generativelanguage' not in url and method!='GET': break
         time.sleep(wait)
