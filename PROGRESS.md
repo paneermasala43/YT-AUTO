@@ -27,3 +27,9 @@
 
 ## E2E test — PASSED to upload (2026-12-15)
 Tray audio → clean chain → Gemini (gemini-flash-latest) → render → YouTube upload, video id `uygiIRHtLwM` on UNSEEN SACH (review mode, upload private). Fixes on the way: B2 creds read from encrypted Supabase copy, secrets sanitized, Gemini retry on 503. Awaiting owner approval before public publishing.
+
+## 3D Studio (2026-12-15) — primary renderer
+- `studio3d/`: JSON-driven Three.js scene (r170, MIT) rendered deterministically by `render.mjs` from cinematic-3d-video (MIT, vendored, attribution in LICENSE files). Headless Chrome + FFmpeg, no GPU service.
+- Views: x-ray human body, chest, beating anatomical heart (great vessels, coronaries), systemic circulation with flowing cells, inside-artery red blood cells. HTML word-by-word Hindi subtitles, hook, label, DP watermark, end card.
+- `worker/studio3d.py` compiles director JSON (kind/label per segment) into a compact plan; `render.py` uses 3D when topics fit, else the 2D skia engine (`worker/science.py`, temporary fallback).
+- Local demo verified (31.4 s, 1080x1920, h264+aac). Cloud run pending. Next: dashboard 3D Studio tab (preview/regenerate), more 3D views (brain, lungs, cells/DNA, molecules, space), licensed GLB anatomy (Z-Anatomy CC BY-SA, attribution) cached in B2.

@@ -11,7 +11,7 @@ permissions:
 jobs:
   tick:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -40,6 +40,10 @@ jobs:
       - id: check
         run: python -m worker.gh check
       - if: steps.check.outputs.needs == 'true'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-dejavu-core
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - if: steps.check.outputs.needs == 'true'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-dejavu-core libgl1 libegl1 && (command -v google-chrome || command -v chromium || true)
       - if: steps.check.outputs.needs == 'true'
         run: python -m worker.gh run
