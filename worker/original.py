@@ -35,7 +35,7 @@ def speak(text, out_wav):
         if not (CACHE/f).exists(): urllib.request.urlretrieve(MODEL_URL+f, CACHE/f)
     k = Kokoro(str(CACHE/'kokoro-v1.0.int8.onnx'), str(CACHE/'voices-v1.0.bin'))
     samples, sr = k.create(text, voice=os.getenv('KOKORO_VOICE', 'hf_alpha'), speed=float(os.getenv('KOKORO_SPEED', '1.05')), lang='hi')
-    sf.write(str(out_wav), samples, sr)
+    sf.write(str(out_wav), samples, sr, format='WAV')
 
 
 def make_audio(title, out_wav):
