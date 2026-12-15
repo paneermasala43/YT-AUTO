@@ -1,7 +1,8 @@
 """UNSEEN SACH science animation engine: 25 parameterized procedural scene types (skia) + FFmpeg/ASS output."""
 import math, random, subprocess, os
 from pathlib import Path
-import skia
+try: import skia  # render-only dependency (GitHub Actions); dashboard host imports names only
+except ImportError: skia = None
 
 W, H, CX, CY = 1080, 1920, 540, 860
 KINDS = ['anatomy','brain','heart','digestive','lungs','skeleton','muscle','skin','teeth','microbe','cell','medical','organs',
