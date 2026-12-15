@@ -66,6 +66,13 @@ def discover_pins(db,settings,force=False):
             if rows: db.req('POST','jobs',data=rows,prefer='resolution=ignore-duplicates,return=minimal')
     return new
 
+def channel_dp(settings,folder):
+    """Channel avatar for the watermark/end card (official API); None keeps a neutral badge."""
+    try:
+        from .providers import yt_query
+        th=yt_query('channels',part='snippet',id=settings['channel'])['items'][0]['snippet']['thumbnails']; url=(th.get('high') or th.get('medium') or th['default'])['url']
+        f=Path(folder)/'dp.jpg'; f.write_bytes(api('GET',url).content); return f
+    except Exception as e: log.warning('dp: %s',safe_error(e)); return None
 def needs_render():
     # Cheap check used by GitHub Actions before installing FFmpeg.
     db=DB(); settings=db.settings(); housekeeping(db,settings)
@@ -113,7 +120,7 @@ def claim_and_render(db,settings,force_day=None):
     try:
         with tempfile.TemporaryDirectory(prefix='shorts-') as td:
             p=Path(td); src=p/'source'; audio=p/'audio.mp3'; video=p/'render.mp4'; final=video
-            source_file(s,src); extract(src,audio); db.update(id,stage='director'); transcript=transcribe(audio); plan=director(transcript); db.update(id,stage='render',title=plan['title'],description=plan['description']); render(audio,transcript,plan,video,settings.get('channel_name','Daily Wisdom'))
+            source_file(s,src); extract(src,audio); db.update(id,stage='director'); transcript=transcribe(audio); plan=director(transcript); db.update(id,stage='render',title=plan['title'],description=plan['description']); render(audio,transcript,plan,video,settings.get('handle','unseensachh'),channel_dp(settings,p))
             if settings.get('canva'):
                 db.update(id,stage='canva'); final=p/'canva.mp4'; design=canva_export(db,video,final); check(final,video); db.update(id,history=[{'canva_design':design}])
             fresh=db.settings()
